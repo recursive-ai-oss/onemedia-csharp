@@ -47,3 +47,31 @@ jobs:
         run: |
           python3 tools/snippets/extract.py .
           dotnet build samples/OneMedia.Snippets -c Release
+
+  linux-arm64:
+    # Builds and tests, then publishes and runs the NativeAOT smoke app (any trim or AOT warning fails).
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Keep build output out of the checkout
+        run: echo "ONEMEDIA_SCRATCH=$RUNNER_TEMP/scratch" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6.0.0
+        with:
+          global-json-file: global.json
+      - name: Install the WebAssembly workload
+        # The solution includes the browser-wasm smoke app, which needs the wasm-tools workload to build.
+        run: dotnet workload install wasm-tools
+      - name: Restore
+        run: dotnet restore OneMedia.slnx
+      - name: Build
+        run: dotnet build OneMedia.slnx -c Release --no-restore
+      - name: Test
+        run: dotnet test --solution OneMedia.slnx -c Release --no-build
+      - name: Native AOT toolchain
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends clang zlib1g-dev
+      - name: Publish the AOT smoke app (any trim or AOT warning fails)
+        run: dotnet publish smoke/OneMedia.AotSmoke -c Release -r linux-arm64 -o "$RUNNER_TEMP/aot" -warnaserror
+      - name: Run the AOT smoke app
+        run: '"$RUNNER_TEMP/aot/OneMedia.AotSmoke"'
