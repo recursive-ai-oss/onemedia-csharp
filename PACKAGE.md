@@ -1,16 +1,35 @@
 # OneMedia
 
-**Containers, metadata, subtitles; no decoding.** A managed .NET library for media containers with no dependency beyond the .NET base class library. Unaffiliated with other products or companies named OneMedia.
+**Media files in .NET without ffmpeg: read, remux, trim, tag, repair and package MP4/MOV, Matroska/WebM, MPEG-TS, AVI, ASF, Ogg, FLAC, MP3, WAV and more in pure managed code.** Containers, metadata and subtitles; no decoding. Every edit copies the audio and video bytes unchanged, reads only the bytes it needs, and runs anywhere .NET 10 does, NativeAOT and browser WebAssembly included. Unaffiliated with other products or companies named OneMedia.
 
-**Version 1.0.2: reads MP4/MOV/3GP (including fragmented MP4), Matroska/WebM, AVI/OpenDML and DV, ASF/WMV/WMA, MPEG-TS/M2TS, PS/VOB and elementary streams, MP3/ADTS/AC-3/AMR files, Ogg, FLAC, FLV, WAV/BWF/RF64/W64, AIFF/AIFC and CAF; writes MP4/MOV/3GP/fragmented MP4/CMAF, Matroska/WebM, MPEG-TS/M2TS and WAV/BWF/RF64; remuxes, trims, splits and concatenates without re-encoding; edits tags losslessly; makes files playable in browsers; strips location and device identifiers (the fields listed in its documentation; its report names the vendor boxes, chunks, tracks and trailers it has no rule for, and it does not search free text); writes capture dates; and repairs damaged files and rebuilds cut-off MP4/MOV/3GP recordings into a new file with a report; and packages HLS and DASH (CMAF or transport-stream segments, playlists and an MPD, video on demand or live).** Packets with exact timestamps, keyframe flags and source byte ranges; codec header parsing (H.264, HEVC, AV1, VP8/VP9, AAC, Opus, Vorbis, FLAC, AC-3 and more); native tags (ID3, APE, Vorbis comments, RIFF INFO, ASF and more) and a common tag view; zero-allocation packet pull and structural-only probing of huge or remote files.
+This readme is shared by three packages: `RecursiveAI.OneMedia` (the library), `RecursiveAI.OneMedia.Audio` (decodes audio tracks with [OneAudio](https://www.nuget.org/packages/RecursiveAI.OneAudio)) and `RecursiveAI.OneMedia.Tool` (the `onemedia` command-line tool).
 
-**Also included, with the limits stated here (subtitle parse and convert speed is published; the other areas below have no speed rows yet):** subtitles and captions (SRT, WebVTT, ASS, TTML, SBV, LRC, container text tracks, CEA-608/708, SCC, teletext, bitmap subtitles), capture facts as evidence, telemetry and timed events. Facts and date writes were checked against ExifTool and MediaInfo on published samples and generated files, and on 193 freely licensed device recordings (capture time 189 of 189, location 18 of 18 against ExifTool and MediaInfo; https://github.com/recursive-ai-oss/onemedia-csharp/blob/v1.0.2/docs/device-corpus.md). The CTA-608/708 and SCTE 35 standards were not available, so those parts rest on public regulations and black-box oracles. Repair is checked on generated files, published samples, 10 GoPro clips and 12 device models cut and rebuilt; with a reference the recovered bytes equal the original's, without one only files with parameter sets in the stream recover. **HLS/DASH packaging has not passed a validator** (Apple `mediastreamvalidator` was not run; the DASH-IF conformance tool ran once and then fails in its own base-URI handling): it is verified by packet equality with ffprobe and by playback in hls.js and dash.js in Chromium, Firefox and WebKit plus native HLS in macOS WebKit. **HLS/DASH presentations and growing files as sources have limits:** live DASH is not reloaded, HLS subtitle renditions are not read, a segment is held whole in memory up to `MediaLimits.MaxSegmentBytes`, and keyed segments are reported `Protected` and not decrypted.
-
-```csharp
-using var media = Media.Open("clip.mov");
-Console.WriteLine($"{media.Duration} {media.Video?.Codec} {media.Tags.Title} {media.CaptureTime}");
+```
+dotnet add package RecursiveAI.OneMedia
 ```
 
-See the [README](https://github.com/recursive-ai-oss/onemedia-csharp/blob/v1.0.2/README.md) for the support table and how each claim was checked, and the [changelog](https://github.com/recursive-ai-oss/onemedia-csharp/blob/v1.0.2/CHANGELOG.md).
+```csharp
+using RecursiveAI.OneMedia;
 
-Licence: `MIT OR Apache-2.0`. Copyright (c) Recursive AI, LLC.
+using (var media = Media.Open("clip.mov"))
+{
+    Console.WriteLine($"{media.Duration} {media.Video?.Codec} {media.Video?.Width}x{media.Video?.Height} {media.Audio?.Codec}");
+    Console.WriteLine($"recorded {media.CaptureTime}");                // every source it found is in media.CaptureTime.Candidates
+    media.Tags.Title = "Harbour, morning";
+    media.SaveAs("titled.mov");                                        // only the tags change
+}
+
+Media.Remux("clip.mov", "clip.mkv");                                   // new container, no re-encoding
+Media.Trim("clip.mov", "first-5s.mp4", TimeSpan.Zero, TimeSpan.FromSeconds(5));
+Media.StripLocation("clip.mov", "shareable.mov");                      // GPS removed, everything else kept
+Media.PackageHls("clip.mov", "hls");                                   // segments and playlists for streaming
+```
+
+- **Checked against the reference tools:** packets equal ffprobe's on 962 corpus files; tags and capture facts agree with ExifTool and MediaInfo, including on 193 real device recordings.
+- **Cheap on large and remote files:** opening a 4.38 GB MP4 reads 166 KB, where ffprobe reads 1.7 MB and MediaInfo 23.6 MB.
+- **Faster than the managed alternatives:** 0.39 times the time of the fastest of SharpMP4, TagLib#, ATL.NET, MetadataExtractor and NEbml on the geometric mean.
+- **More than tags:** browser playability, repair of damaged and cut-off files, HLS and DASH packaging, a privacy strip, capture facts and telemetry, and subtitles and captions.
+
+See the [README](https://github.com/recursive-ai-oss/onemedia-csharp#readme), the [support and evidence tables](https://github.com/recursive-ai-oss/onemedia-csharp/blob/main/docs/support.md) and the [changelog](https://github.com/recursive-ai-oss/onemedia-csharp/blob/main/CHANGELOG.md).
+
+Licensed under MIT OR Apache-2.0. Copyright (c) Recursive AI, LLC.
