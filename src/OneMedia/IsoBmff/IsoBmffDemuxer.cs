@@ -40,6 +40,7 @@ public sealed class IsoBmffDemuxer : IDemuxer, IMetadataProvider
     private bool _ended;
     private bool _disposed;
     private bool _reportedOrder;
+    private int _behind;
     private FragmentIndex? _fragmentIndex;
 
     private IsoBmffDemuxer(IMediaSource? source, IForwardMediaSource? forward, OpenedMovie opened, MediaOpenOptions options, DefectLog defects, CancellationToken cancellationToken)
@@ -372,6 +373,12 @@ public sealed class IsoBmffDemuxer : IDemuxer, IMetadataProvider
         long position = fwd.Position;
         if (offset < position)
         {
+            // Reading further cannot help once this many samples have lain behind: a damaged table can declare hundreds of millions.
+            if (++_behind > 1 << 20)
+            {
+                _ended = true;
+            }
+
             if (!_reportedOrder)
             {
                 _reportedOrder = true;

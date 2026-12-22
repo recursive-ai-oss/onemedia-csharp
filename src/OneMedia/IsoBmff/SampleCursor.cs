@@ -138,7 +138,7 @@ internal sealed class SampleCursor
     private bool _valid;
     private bool _reportedTiming;
 
-    public SampleCursor(SampleTableLayout layout, IMediaSource source, DefectLog defects, long fileLength, long trackOffset)
+    public SampleCursor(SampleTableLayout layout, IMediaSource source, DefectLog defects, long fileLength, long trackOffset, long sampleCount)
     {
         _t = layout;
         _defects = defects;
@@ -157,7 +157,7 @@ internal sealed class SampleCursor
         _chunks = new TableWindow(source, layout.ChunkOffsets.Offset, _chunkCount * (layout.ChunkOffsets64 ? 8 : 4));
         _sizes = new TableWindow(source, layout.SizeTable.Offset, layout.SizeTable.IsPresent ? ((layout.SizeTable.Count * layout.SizeFieldBits) + 7) / 8 : 0);
         _sdtp = new TableWindow(source, layout.Sdtp.Offset, layout.Sdtp.IsPresent ? layout.Sdtp.Count : 0);
-        SampleCount = layout.SampleCount;
+        SampleCount = sampleCount;
         SeekToSample(0);
     }
 

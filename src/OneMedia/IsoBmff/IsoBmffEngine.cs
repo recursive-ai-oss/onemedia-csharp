@@ -68,12 +68,29 @@ internal sealed class IsoBmffEngine
         States = new TrackState[movie.Tracks.Count];
         MediaTrack[] infos = new MediaTrack[movie.Tracks.Count];
         bool gaplessUsed = false;
+        long constantBytes = 0;
         for (int i = 0; i < States.Length; i++)
         {
             IsoTrack t = movie.Tracks[i];
             MediaTrack info = BuildTrack(t, movie, qt, sidxDuration, tableSource, ref gaplessUsed, out long editStart);
             infos[i] = info;
-            SampleCursor? cursor = t.HasSampleTable && t.SampleCount > 0 ? new SampleCursor(t.Layout, tableSource, defects, fileLength, movie.Range.Offset) : null;
+            // With one size for every sample the count is only a number in a box: hold it to the samples the file could contain, each byte
+            // once across the tracks, and one more so that the first sample past the end is still reported.
+            long count = t.SampleCount;
+            uint constant = t.Layout.ConstantSize;
+            if (constant > 0 && fileLength != long.MaxValue)
+            {
+                long fit = Math.Max(0, fileLength - constantBytes) / constant;
+                if (count > fit + 1)
+                {
+                    count = fit + 1;
+                    defects.Add(DefectKind.Truncated, DefectSeverity.Error, movie.Range.Offset, $"Track {info.Index} declares more samples than the file has bytes for.", "isobmff.sample-count");
+                }
+
+                constantBytes += Math.Min(count, fit) * constant;
+            }
+
+            SampleCursor? cursor = t.HasSampleTable && t.SampleCount > 0 ? new SampleCursor(t.Layout, tableSource, defects, fileLength, movie.Range.Offset, count) : null;
             States[i] = new TrackState { Track = t, Info = info, Cursor = cursor, EditStartTicks = editStart, GroupFrames = info.Kind == TrackKind.Audio && info.Codec == CodecId.Pcm, SamplePackets = SamplePacketsOf(t, info.Kind, info.Codec), PcmFrameBytes = PcmFrameBytesOf(t, info.Kind, info.Codec) };
             if (cursor is not null && !cursor.IsValid)
             {
@@ -178,6 +195,8 @@ internal sealed class IsoBmffEngine
     /// </summary>
     public void ResetFragmentTimes()
     {
+        _claimed = 0;
+        _claimedUpTo = -1;
         foreach (TrackState s in States)
         {
             s.NextFragmentDts = s.FragmentStartDts;
@@ -232,6 +251,9 @@ internal sealed class IsoBmffEngine
     public MovieFragment Fragment { get; } = new();
 
     private bool _reportedTimeRange;
+    private long _claimed;
+    private long _claimedUpTo = -1;
+    private const long UnknownLengthAllowance = 16 << 20;
 
     public bool IsFragmented => _fragmentedFileAllowed;
 
@@ -792,7 +814,17 @@ internal sealed class IsoBmffEngine
     /// <summary>Loads a movie fragment from the bytes in <see cref="Fragment"/> and starts iterating it.</summary>
     public void BeginFragment(long moofOffset)
     {
-        Fragment.Parse(moofOffset, Movie.Tracks, States, _defects, _limits);
+        // Samples declared by count alone take their bytes from the file, each byte once: what the fragments before this one claimed is gone.
+        // With no length to go by (a stream), the bytes passed so far and one large fragment stand in.
+        long total = _fileLength == long.MaxValue ? moofOffset + UnknownLengthAllowance : _fileLength;
+        bool first = moofOffset > _claimedUpTo;
+        long used = Fragment.Parse(moofOffset, Movie.Tracks, States, _defects, _limits, Math.Max(0, first ? total - _claimed : total));
+        if (first)
+        {
+            _claimed += used;
+            _claimedUpTo = moofOffset;
+        }
+
         Fragment.Rewind(States);
     }
 

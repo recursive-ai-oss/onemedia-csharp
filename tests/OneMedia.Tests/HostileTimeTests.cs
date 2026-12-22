@@ -6,7 +6,7 @@ namespace RecursiveAI.OneMedia.Tests;
 // Times and durations no real file has, at the edge of 64 bits: nothing but a MediaException may come out.
 public class HostileTimeTests
 {
-    private static byte[] Mp4(ulong movieDuration = 1, ulong mediaDuration = 1, ulong? editDuration = null, long editMediaTime = 0, uint sampleSize = 4)
+    private static byte[] Mp4(ulong movieDuration = 1, ulong mediaDuration = 1, ulong? editDuration = null, long editMediaTime = 0, uint sampleSize = 4, uint sampleCount = 1)
     {
         byte[] ftyp = Box("ftyp", "isom"u8.ToArray(), U32(0));
         byte[] mvhd = Full("mvhd", 1, 0, U64(0), U64(0), U32(1), U64(movieDuration), new byte[80]);
@@ -19,9 +19,9 @@ public class HostileTimeTests
         byte[] entry = Box("mp4a", new byte[6], U16(1), new byte[8], U16(2), U16(16), U32(0), U32(44100u << 16));
         byte[] Stbl(uint offset) => Box("stbl",
             Full("stsd", 0, 0, U32(1), entry),
-            Full("stts", 0, 0, U32(1, 1, 1)),
-            Full("stsc", 0, 0, U32(1, 1, 1, 1)),
-            Full("stsz", 0, 0, U32(sampleSize, 1)),
+            Full("stts", 0, 0, U32(1, sampleCount, 1)),
+            Full("stsc", 0, 0, U32(1, 1, sampleCount, 1)),
+            Full("stsz", 0, 0, U32(sampleSize, sampleCount)),
             Full("stco", 0, 0, U32(1, offset)));
         byte[] Moov(uint offset) => Box("moov", mvhd, Box("trak", tkhd, edts, Box("mdia", mdhd, hdlr, Box("minf", Stbl(offset)))));
         uint data = (uint)(ftyp.Length + Moov(0).Length + 8);
@@ -175,5 +175,50 @@ public class HostileTimeTests
         // Tracks claiming 60 MiB (an eight-byte size) in a Segment of unknown size.
         byte[] file = Ebl.Cat(Ebl.Header(), [0x18, 0x53, 0x80, 0x67, 0xFF], Ebl.InfoElement(), [0x16, 0x54, 0xAE, 0x6B, 0x01, 0, 0, 0, 0x03, 0xC0, 0, 0], new byte[64]);
         Assert.True(AllocatedReadingForwardOnly(file) < 8 << 20);
+    }
+
+    // A count costs nothing to declare: the work done for it must follow the size of the file.
+    private static (int Packets, List<DefectKind> Defects) ReadAll(byte[] file)
+    {
+        using MediaFile media = Media.Open((ReadOnlyMemory<byte>)file);
+        int packets = 0;
+        while (packets <= 100_000 && media.Demuxer!.TryReadPacket(out _))
+        {
+            packets++;
+        }
+
+        return (packets, [.. media.Defects.Select(d => d.Kind)]);
+    }
+
+    [Fact]
+    public void MoreSamplesInTheTableThanTheFileHasBytesFor()
+    {
+        byte[] file = Mp4(sampleCount: 100_000_000);
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        (int packets, List<DefectKind> defects) = ReadAll(file);
+        Assert.InRange(packets, 1, file.Length);
+        Assert.Contains(DefectKind.Truncated, defects);
+        Assert.True(clock.Elapsed.TotalSeconds < 2);
+    }
+
+    [Theory]
+    [InlineData(0u, 1)]
+    [InlineData(1u, 1)]
+    [InlineData(4u, 1)]
+    [InlineData(0u, 200)]
+    public void TrackRunsDeclaringMoreSamplesThanTheFileHasBytesFor(uint size, int runs)
+    {
+        byte[] source = System.IO.File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "testdata", "segments", "audio-aac.mp4"));
+        byte[] init = source[..(source.AsSpan().IndexOf("moof"u8) - 4)];
+        // tfhd: default size; each trun has a count and nothing per sample.
+        byte[] tfhd = Full("tfhd", 0, 0x020018, U32(1, 1, size));
+        byte[] trun = Full("trun", 0, 0, U32(100_000_000));
+        byte[] moof = Box("moof", Full("mfhd", 0, 0, U32(1)), Box("traf", [tfhd, .. Enumerable.Repeat(trun, runs)]));
+        byte[] file = Cat(init, moof, Box("mdat", new byte[16]), moof, Box("mdat", new byte[16]));
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        (int packets, List<DefectKind> defects) = ReadAll(file);
+        Assert.InRange(packets, 0, file.Length);
+        Assert.Contains(DefectKind.Truncated, defects);
+        Assert.True(clock.Elapsed.TotalSeconds < 2);
     }
 }

@@ -54,6 +54,7 @@ internal sealed class MovieFragment
     private int _length;
     private TrafInfo[] _trafs = [];
     private int _trafCount;
+    private long _allowance; // bytes left for samples that are only counted
 
     public long MoofOffset { get; private set; }
 
@@ -91,8 +92,9 @@ internal sealed class MovieFragment
     }
 
     /// <summary>Parses the box now in the buffer (filled through <see cref="RentBuffer"/>) as a <c>moof</c>.</summary>
-    public void Parse(long moofOffset, IReadOnlyList<IsoTrack> tracks, TrackState[] states, DefectLog defects, MediaLimits limits)
+    public long Parse(long moofOffset, IReadOnlyList<IsoTrack> tracks, TrackState[] states, DefectLog defects, MediaLimits limits, long allowance)
     {
+        _allowance = allowance;
         MoofOffset = moofOffset;
         _trafCount = 0;
         ReadOnlySpan<byte> buf = _buffer.AsSpan(0, _length);
@@ -133,6 +135,8 @@ internal sealed class MovieFragment
 
             pos += (int)boxSize;
         }
+    
+        return allowance - _allowance;
     }
 
     private void ParseTraf(int start, int end, long moofOffset, IReadOnlyList<IsoTrack> tracks, TrackState[] states, DefectLog defects, MediaLimits limits)
@@ -287,6 +291,19 @@ internal sealed class MovieFragment
                 }
 
                 limits.CheckSampleTable(run.SampleCount, moofOffset + pos);
+                if (run.EntrySize == 0)
+                {
+                    // Such a run costs nothing to declare, so its count is held to what its bytes could be (an empty sample counting as one).
+                    long each = Math.Max(1, traf.DefaultSize);
+                    if (run.SampleCount > _allowance / each)
+                    {
+                        defects.Add(DefectKind.Truncated, DefectSeverity.Error, moofOffset + pos, "A track run declares more samples than the file has bytes for.", "isobmff.trun-count");
+                        run.SampleCount = (uint)Math.Min(uint.MaxValue, _allowance / each);
+                    }
+
+                    _allowance -= run.SampleCount * each;
+                }
+
                 traf.Runs.Add(run);
                 runEnd = dataStart + RunDataBytes(run, traf, buf);
             }
