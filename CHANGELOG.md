@@ -26,6 +26,7 @@ And for all files:
 ### Fixed
 
 - MP4 samples whose data reference says they are in another file are no longer read from this one; the track is reported with an `Unsupported` defect (`isobmff.external-data`) and gives no packets.
+- Seeking a Matroska or WebM file while reading a track that has no Cues (usually the sound, with the video disabled) uses another track's Cues instead of reading every Cluster between.
 - On Windows, reading packets from a file opened with `FileMediaSource` no longer allocates on each read of the file.
 
 ## [1.1.0] - 2026-12-22

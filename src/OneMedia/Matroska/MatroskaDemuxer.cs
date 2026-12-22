@@ -182,7 +182,8 @@ public sealed class MatroskaDemuxer : IDemuxer, IMetadataProvider
 
     /// <summary>
     /// Moves to the Cue (or, when the file has no Cues, the Cluster) at or before or after <paramref name="target"/>. Seeking lands on the
-    /// start of a Cluster, so a few packets before the returned time may be read first; the Cues' reference track is the first video track.
+    /// start of a Cluster, so a few packets before the returned time may be read first; the Cues used are the first enabled video track's, else another enabled
+    /// track's, else (a file that indexes only its video, read for its sound) any track's, stepping back where that lands past the target.
     /// </summary>
     /// <param name="target">The time to reach.</param>
     /// <param name="mode">Whether to land before or after <paramref name="target"/>.</param>
