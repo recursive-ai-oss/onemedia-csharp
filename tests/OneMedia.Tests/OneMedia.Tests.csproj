@@ -31,6 +31,8 @@
     <ProjectReference Include="../../src/OneMedia/OneMedia.csproj" />
     <ProjectReference Include="../../src/OneMedia.Audio/OneMedia.Audio.csproj" />
     <ProjectReference Include="../../src/OneMedia.Tool/OneMedia.Tool.csproj" />
+    <None Include="../../testdata/segments/*" Link="testdata/segments/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <Compile Include="../../fuzz/OneMedia.Fuzz/SegmentParserTarget.cs" Link="Streaming/SegmentParserTarget.cs" />
   </ItemGroup>
 
 </Project>

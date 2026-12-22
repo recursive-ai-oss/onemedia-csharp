@@ -129,6 +129,7 @@ internal static class SmokeRun
         await AudioStreamSmoke.RunAsync(Check);
         await MetadataSmoke.RunAsync(Check);
         await XiphFlvSmoke.RunAsync(Check);
+        SegmentSmoke.Run(Check);
         await AviSmoke.RunAsync(Check);
         PlaybackSmoke.Run(Check);
         TelemetrySmoke.Run(Check);

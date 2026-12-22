@@ -500,6 +500,23 @@ public sealed class VorbisModes
         return n;
     }
 
+    // Vorbis I §4.3.1: a long block says in its own first bits whether the window before it was long, so its overlap needs no earlier packet.
+    internal int PreviousBlockSize(ReadOnlySpan<byte> packet, int blockSize, int lastBlockSize)
+    {
+        if (blockSize != LongBlockSize || LongBlockSize == ShortBlockSize)
+        {
+            return lastBlockSize > 0 ? lastBlockSize : blockSize;
+        }
+
+        int bit = 1 + ILog(_longBlock.Length - 1);
+        if (bit / 8 >= packet.Length)
+        {
+            return lastBlockSize > 0 ? lastBlockSize : blockSize;
+        }
+
+        return ((packet[bit / 8] >> (bit % 8)) & 1) != 0 ? LongBlockSize : ShortBlockSize;
+    }
+
     /// <summary>Gets the block size of an audio packet.</summary>
     /// <param name="packet">An audio packet.</param>
     /// <param name="blockSize">The block size in samples.</param>

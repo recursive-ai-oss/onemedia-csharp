@@ -14,6 +14,7 @@ Dictionary<string, FuzzTarget> targets = new(StringComparer.OrdinalIgnoreCase)
 {
     ["isobmff"] = IsoBmffTarget.Run,
     ["matroska"] = MatroskaTarget.Run,
+    ["segments"] = SegmentParserTarget.Run,
     ["tags"] = TagsTarget.Run,
     ["asf"] = AsfTarget.Run,
     ["registry"] = RegistryTarget.Run,

@@ -86,6 +86,67 @@ internal sealed class MatroskaReader
         _defects = defects;
     }
 
+    // For SegmentParser, which finds the elements itself and hands over the Tracks and the blocks: no input is read.
+    public MatroskaReader(MediaLimits limits, DefectLog defects)
+        : this(null!, limits, defects)
+    {
+    }
+
+    public void LoadInitialization(MatroskaInfo info, IReadOnlyList<MatroskaTrackEntry> entries)
+    {
+        Info = info;
+        Entries = entries;
+        BuildTracks();
+    }
+
+    // Takes the payload of a SimpleBlock or BlockGroup; TryEmitPacket then gives its frames. False when it holds none that can be delivered.
+    public bool LoadBlock(ReadOnlySpan<byte> payload, long payloadOffset, bool group, long clusterTimestamp)
+    {
+        _clusterTimestamp = clusterTimestamp;
+        _blkFileOffset = payloadOffset;
+        _frameCount = _frameIndex = 0;
+        _additionalLength = 0;
+        SkippedBlock = false;
+        if (_blk.Length < payload.Length)
+        {
+            _blk = new byte[Math.Max(payload.Length, Math.Max(4096, (int)Math.Min(Array.MaxLength, _blk.Length * 2L)))];
+        }
+
+        payload.CopyTo(_blk);
+        if (group)
+        {
+            ParseBlockGroup(payload.Length);
+        }
+        else
+        {
+            SetUpBlock(0, payload.Length, key: null, durationUnits: -1, discardPaddingNs: 0, simple: true);
+        }
+
+        return _frameCount > 0;
+    }
+
+    public bool TryEmitPacket()
+    {
+        if (_frameIndex >= _frameCount)
+        {
+            return false;
+        }
+
+        EmitFrame();
+        return true;
+    }
+
+    public void DiscardBlock() => _frameCount = _frameIndex = 0;
+
+    // The last block loaded belongs to a track that is not declared.
+    public bool SkippedBlock { get; private set; }
+
+    // The track index of the last block loaded.
+    public int BlockTrack => _bTrack;
+
+    // The timestamp of the last block loaded, relative to its Cluster, as stored.
+    public short BlockRelativeTimestamp { get; private set; }
+
     public MatroskaHeader Header { get; private set; } = new();
 
     public MatroskaInfo Info { get; private set; } = new();
@@ -1098,6 +1159,7 @@ internal sealed class MatroskaReader
         if (!_trackByNumber.TryGetValue((long)number, out int trackIndex))
         {
             WarnUnknownTrack((long)number, blockOffset);
+            SkippedBlock = true;
             return;
         }
 
@@ -1108,6 +1170,7 @@ internal sealed class MatroskaReader
         }
 
         short relative = BinaryPrimitives.ReadInt16BigEndian(block[numberLength..]);
+        BlockRelativeTimestamp = relative;
         byte flags = block[numberLength + 2];
         int dataStart = start + numberLength + 3;
         int dataLength = length - numberLength - 3;

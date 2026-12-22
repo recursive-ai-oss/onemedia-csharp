@@ -140,6 +140,13 @@ public sealed class DefectLog : IReadOnlyList<MediaDefect>
     public void Add(DefectKind kind, DefectSeverity severity, long offset, string message, string? code = null) =>
         Add(new MediaDefect(kind, severity, offset, message, code));
 
+    internal void Clear()
+    {
+        _items.Clear();
+        Dropped = 0;
+        HasErrors = false;
+    }
+
     /// <inheritdoc />
     public IEnumerator<MediaDefect> GetEnumerator() => _items.GetEnumerator();
 

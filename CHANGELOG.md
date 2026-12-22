@@ -4,6 +4,10 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ## [Unreleased]
 
+### Added
+
+- `SegmentParser`: a push parser for fragmented MP4 and WebM/Matroska byte streams appended in arbitrary pieces, as Media Source Extensions delivers them. It runs synchronously, returns each packet on the append that completes it, reports initialization and media segment boundaries, takes a new initialization segment at any segment boundary, and can be reset in the middle of a segment ([docs/segment-parser.md](docs/segment-parser.md)).
+
 ## [1.0.2] - 2026-11-03
 
 Privacy strip: nothing it has no rule for is left without a mention. Each fix below was checked on the file that showed it ([docs/device-corpus.md](docs/device-corpus.md), [docs/strip.md](docs/strip.md)); the public API only gains members.
