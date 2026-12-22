@@ -303,4 +303,15 @@ public class HostileTimeTests
             Assert.True(GC.GetAllocatedBytesForCurrentThread() - before < 8 << 20);
         }
     }
+
+    [Fact]
+    public void StrippedHeaderTooLongToBeOneIsNotPutBackOnEveryFrame()
+    {
+        byte[] encodings = Ebl.El(0x6D80, Ebl.El(0x6240, Ebl.El(0x5034, Ebl.U(0x4254, 3), Ebl.Bin(0x4255, new byte[5000]))));
+        byte[] file = Ebl.Cat(Ebl.Header(), Ebl.SegmentElement(Ebl.InfoElement(), Ebl.TracksElement(Ebl.Track(1, 2, "A_AAC", encodings)), Ebl.ClusterElement(0, Ebl.Simple(1, 0, 0x80, Ebl.Fill(4, 1)))));
+        using MediaFile media = Media.Open((ReadOnlyMemory<byte>)file);
+        Assert.True(media.Demuxer!.TryReadPacket(out PacketView packet));
+        Assert.Equal(4, packet.Data.Length);
+        Assert.Contains(media.Defects, d => d.Kind == DefectKind.Unsupported);
+    }
 }
