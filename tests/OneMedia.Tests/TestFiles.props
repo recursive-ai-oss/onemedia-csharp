@@ -1,6 +1,9 @@
 <Project>
   <!-- The fixtures and shared sources the test suite needs. Imported by the test project and by the browser host, which builds the same sources. -->
   <ItemGroup>
+    <!-- The SegmentParser fuzz entry point, which a test drives over damaged input, and its fixtures. -->
+    <Compile Include="../../fuzz/OneMedia.Fuzz/SegmentParserTarget.cs" Link="Streaming/SegmentParserTarget.cs" />
+    <None Include="../../testdata/segments/*" Link="testdata/segments/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <!-- A trivial demuxer shared with the smoke apps. -->
     <Compile Include="../../smoke/Shared/FixedPacketDemuxer.cs" Link="Shared/FixedPacketDemuxer.cs" />
     <!-- Writes synthetic MP4 files; shared with the comparison tool. -->
