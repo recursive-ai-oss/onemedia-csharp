@@ -46,6 +46,12 @@ ManifestTargets.Register(targets);
 WavMuxTarget.Register(targets);
 PresentationTarget.Register(targets);
 OperationTargets.Register(targets);
+OpenTarget.Register(targets);
+
+if (args.Length > 2 && args[0] == "sweep")
+{
+    return Sweep.Run(args[1..]);
+}
 
 string? name = Environment.GetEnvironmentVariable("ONEMEDIA_FUZZ_TARGET");
 int first = 0;
