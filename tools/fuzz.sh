@@ -43,6 +43,14 @@ seed() {
   mkdir -p "$corpus"
   if [ -d "$here/testdata/fuzz/$target" ]; then cp -n "$here/testdata/fuzz/$target"/* "$corpus/" 2>/dev/null || true; fi
   case "$target" in
+    open-mp4|open-mkv|open-segments) # The first byte picks the way in (see OpenTarget), the second the options; the rest is the file.
+             case "$target" in open-mp4) dirs="isobmff isobmff/family segments"; pats="mp4 mov m4a 3gp";; open-mkv) dirs="isobmff metadata audio segments text/oracle repair events datewrite"; pats="mkv mka webm";; *) dirs="segments"; pats="mp4 webm";; esac
+             for d in $dirs; do for p in $pats; do for f in "$here"/testdata/$d/*.$p; do
+               [ -f "$f" ] || continue
+               [ "$(stat -c %s "$f")" -le 262144 ] || continue
+               n="$(echo "$d" | tr / -)-$(basename "$f")"
+               for way in 0 1 3 4 6 7 10; do { printf "\\$(printf '%03o' "$way")\\000"; cat "$f"; } > "$corpus/$n-$way.seed"; done
+             done; done; done ;;
     segments) # The first byte picks the format (bit 0: Matroska rather than ISO BMFF), the second the split sizes; the rest is the stream.
              for f in "$here"/testdata/segments/*.mp4; do { printf '\000\007'; cat "$f"; } > "$corpus/$(basename "$f").seed"; done
              for f in "$here"/testdata/segments/*.webm; do { printf '\001\007'; cat "$f"; } > "$corpus/$(basename "$f").seed"; done ;;
