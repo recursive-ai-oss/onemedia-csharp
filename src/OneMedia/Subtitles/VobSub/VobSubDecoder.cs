@@ -11,6 +11,7 @@ namespace RecursiveAI.OneMedia.Captions;
 public sealed class VobSubDecoder
 {
     private readonly MediaLimits _limits;
+    private ImageBudget _budget;
     private readonly DefectLog _defects;
     private readonly SubtitleColor[] _palette = new SubtitleColor[16];
     private readonly int _displayWidth, _displayHeight;
@@ -43,6 +44,7 @@ public sealed class VobSubDecoder
     /// <exception cref="MediaLimitExceededException">The display area is larger than <see cref="MediaLimits.MaxAllocationBytes"/> allows.</exception>
     public IReadOnlyList<SubtitleCue> Decode(ReadOnlySpan<byte> spu, MediaTime time, int stream = 0, long offset = 0)
     {
+        _budget.Given(spu.Length);
         var cues = new List<SubtitleCue>();
         if (spu.Length < 4)
         {
@@ -200,6 +202,7 @@ public sealed class VobSubDecoder
             lut[code] = new SubtitleColor(c.R, c.G, c.B, (byte)alpha);
         }
 
+        _budget.Take(5L * w * h, _limits, offset);
         byte[] codes = new byte[w * h];
         // The even-numbered lines (counting from 0) come from the first field, the odd ones from the second. Each field ends where the
         // next data starts: the top field at the bottom field, the bottom field at the control table.

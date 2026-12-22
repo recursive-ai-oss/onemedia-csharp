@@ -232,4 +232,31 @@ public class HostileTimeTests
         (_, List<DefectKind> defects) = ReadAll(Cat(init, moof, Box("mdat", new byte[16])));
         Assert.Contains(DefectKind.LimitReached, defects);
     }
+
+    [Fact]
+    public void TinySubtitlePicturesThatClaimAFullScreenEachStopAtTheBudget()
+    {
+        // A DVD subpicture unit of 30 bytes, no pixel data, for a 1920 x 1080 display area: start, area, pixel offsets, end.
+        byte[] spu =
+        [
+            0, 30, 0, 6, 0, 0,
+            0, 0, 0, 6,
+            0x05, 0x00, 0x07, 0x7F, 0x00, 0x04, 0x37,
+            0x06, 0, 4, 0, 4,
+            0x03, 0x01, 0x23,
+            0x04, 0xFF, 0xF0,
+            0x01,
+            0xFF,
+        ];
+        global::RecursiveAI.OneMedia.Captions.VobSubDecoder decoder = new();
+        long pictures = 0;
+        Assert.Throws<MediaLimitExceededException>(() =>
+        {
+            for (int i = 0; i < 1000; i++)
+            {
+                pictures += decoder.Decode(spu, new MediaTime(i, 1)).Count;
+            }
+        });
+        Assert.InRange(pictures, 1, 20);
+    }
 }

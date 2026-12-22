@@ -19,6 +19,7 @@ public sealed class DvbSubtitleDecoder
     private readonly Dictionary<int, Region> _regions = [];
     private readonly Dictionary<int, Clut> _cluts = [];
     private readonly Dictionary<int, DvbObject> _objects = [];
+    private ImageBudget _budget;
     private readonly HashSet<int> _compositionPages = [];
 
     private int? _page;
@@ -54,6 +55,7 @@ public sealed class DvbSubtitleDecoder
     public IReadOnlyList<SubtitleCue> Feed(ReadOnlySpan<byte> pes, MediaTime time, long offset = 0)
     {
         _ready.Clear();
+        _budget.Given(pes.Length);
         int p = 0;
         if (pes.Length >= 2 && pes[0] == 0x20)
         {
@@ -390,6 +392,7 @@ public sealed class DvbSubtitleDecoder
 
             BitmapSupport.CheckImage(_limits, region.Width, region.Height, bytes, offset);
             bytes += 4L * region.Width * region.Height;
+            _budget.Take(4L * region.Width * region.Height, _limits, offset);
             if (!_cluts.TryGetValue(region.ClutId, out Clut? clut))
             {
                 clut = Clut.Defaults();
