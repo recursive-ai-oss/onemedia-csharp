@@ -6,7 +6,7 @@ namespace RecursiveAI.OneMedia.Tests;
 // Times and durations no real file has, at the edge of 64 bits: nothing but a MediaException may come out.
 public class HostileTimeTests
 {
-    private static byte[] Mp4(ulong movieDuration = 1, ulong mediaDuration = 1, ulong? editDuration = null, long editMediaTime = 0)
+    private static byte[] Mp4(ulong movieDuration = 1, ulong mediaDuration = 1, ulong? editDuration = null, long editMediaTime = 0, uint sampleSize = 4)
     {
         byte[] ftyp = Box("ftyp", "isom"u8.ToArray(), U32(0));
         byte[] mvhd = Full("mvhd", 1, 0, U64(0), U64(0), U32(1), U64(movieDuration), new byte[80]);
@@ -21,7 +21,7 @@ public class HostileTimeTests
             Full("stsd", 0, 0, U32(1), entry),
             Full("stts", 0, 0, U32(1, 1, 1)),
             Full("stsc", 0, 0, U32(1, 1, 1, 1)),
-            Full("stsz", 0, 0, U32(4, 1)),
+            Full("stsz", 0, 0, U32(sampleSize, 1)),
             Full("stco", 0, 0, U32(1, offset)));
         byte[] Moov(uint offset) => Box("moov", mvhd, Box("trak", tkhd, edts, Box("mdia", mdhd, hdlr, Box("minf", Stbl(offset)))));
         uint data = (uint)(ftyp.Length + Moov(0).Length + 8);
@@ -115,5 +115,65 @@ public class HostileTimeTests
         Assert.Equal(0, await source.ReadAsync(1L << 60, new byte[16]));
         Assert.Equal(4, await source.ReadAsync((1L << 60) - 4, new byte[16]));
         Assert.Equal([((1L << 60) - 4, 4)], asked);
+    }
+
+    [Fact]
+    public void LastCaptionFrameWithoutADurationInATimescaleThatDoesNotDivideNtsc()
+    {
+        // One NTSC frame (1001/30000 s), the stand-in length, is not a whole number of 600ths.
+        global::RecursiveAI.OneMedia.Captions.EmbeddedCaptions captions = global::RecursiveAI.OneMedia.Captions.EmbeddedCaptions.Decode([new(new MediaTime(1, 600), MediaTime.Unknown, new global::RecursiveAI.OneMedia.Codecs.Captions.CcTriplet[] { new(true, 0, 0x94, 0x20) })]);
+        Assert.NotNull(captions);
+    }
+
+    // A forward-only source has no length to check a size against: what is allocated follows what arrives.
+    private static long AllocatedReadingForwardOnly(byte[] file)
+    {
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        try
+        {
+            using Stream stream = new ForwardOnly(file);
+            using MediaFile media = Media.Open(stream);
+            while (media.Demuxer!.TryReadPacket(out _))
+            {
+            }
+        }
+        catch (MediaException)
+        {
+        }
+
+        return GC.GetAllocatedBytesForCurrentThread() - before;
+    }
+
+    private sealed class ForwardOnly(byte[] data) : MemoryStream(data, writable: false)
+    {
+        public override bool CanSeek => false;
+    }
+
+    [Fact]
+    public void ForwardOnlySampleThatNeverArrivesIsNotAllocatedInFull() => Assert.True(AllocatedReadingForwardOnly(Mp4(sampleSize: 200 << 20)) < 8 << 20);
+
+    [Theory]
+    [InlineData("moov")]
+    [InlineData("moof")]
+    public void ForwardOnlyBoxThatNeverArrivesIsNotAllocatedInFull(string type)
+    {
+        byte[] file = Mp4();
+        byte[] claim = Cat(U32(60 << 20), System.Text.Encoding.ASCII.GetBytes(type), new byte[64]);
+        // The moof follows a sound movie box with a movie extends box; the moov stands in place of it.
+        byte[] head = type == "moov" ? Box("ftyp", "isom"u8.ToArray(), U32(0)) : System.IO.File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "testdata", "segments", "audio-aac.mp4"));
+        if (type == "moof")
+        {
+            head = head[..(head.AsSpan().IndexOf("moof"u8) - 4)];
+        }
+
+        Assert.True(AllocatedReadingForwardOnly(Cat(head, claim)) < 8 << 20);
+    }
+
+    [Fact]
+    public void ForwardOnlyMatroskaElementThatNeverArrivesIsNotAllocatedInFull()
+    {
+        // Tracks claiming 60 MiB (an eight-byte size) in a Segment of unknown size.
+        byte[] file = Ebl.Cat(Ebl.Header(), [0x18, 0x53, 0x80, 0x67, 0xFF], Ebl.InfoElement(), [0x16, 0x54, 0xAE, 0x6B, 0x01, 0, 0, 0, 0x03, 0xC0, 0, 0], new byte[64]);
+        Assert.True(AllocatedReadingForwardOnly(file) < 8 << 20);
     }
 }

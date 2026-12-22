@@ -82,7 +82,7 @@ public sealed record EmbeddedCaptions(IReadOnlyList<Cea608Caption> Cea608, IRead
                 }
             }
 
-            last = f.Pts + dur;
+            last = TimeBounds.Add(f.Pts, dur);
         }
 
         MediaTime close = end ?? last;
@@ -108,7 +108,7 @@ public sealed record EmbeddedCaptions(IReadOnlyList<Cea608Caption> Cea608, IRead
         {
             if (frames[k].Pts.IsKnown && frames[k].Pts > frames[i].Pts)
             {
-                return frames[k].Pts - frames[i].Pts;
+                return TimeBounds.Subtract(frames[k].Pts, frames[i].Pts);
             }
         }
 

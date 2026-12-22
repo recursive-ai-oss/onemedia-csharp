@@ -236,7 +236,7 @@ internal class MatroskaWebVttDecoder : CueCollector
         }
 
         string idLine = id.Length > 0 && !id.Contains("-->", StringComparison.Ordinal) ? id.Replace('\n', ' ') + "\n" : string.Empty;
-        string text = string.Concat("WEBVTT\n\n", idLine, SidecarBridge.Millis(start, '.'), " --> ", SidecarBridge.Millis(end > start ? end : start + new MediaTime(1, 1000), '.'), settings.Length > 0 ? " " + settings.Replace('\n', ' ') : string.Empty, "\n", body, "\n");
+        string text = string.Concat("WEBVTT\n\n", idLine, SidecarBridge.Millis(start, '.'), " --> ", SidecarBridge.Millis(end > start ? end : TimeBounds.Add(start, new MediaTime(1, 1000)), '.'), settings.Length > 0 ? " " + settings.Replace('\n', ' ') : string.Empty, "\n", body, "\n");
         SubtitleDocument doc = SubtitleFormats.WebVtt.ReadText(text, Defects, Limits);
         if (doc.Cues.Count == 0)
         {

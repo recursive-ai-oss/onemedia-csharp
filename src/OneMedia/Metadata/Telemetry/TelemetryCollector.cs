@@ -101,7 +101,7 @@ internal static class TelemetryTime
             each = count > 0 && duration.IsKnown ? new MediaTime(duration.Ticks, duration.Timescale * count) : MediaTime.Unknown;
             if (duration.IsKnown && duration.Timescale != pts.Timescale && count > 0)
             {
-                start = pts + new MediaTime(duration.Ticks * index, duration.Timescale * count);
+                start = TimeBounds.Add(pts, new MediaTime(duration.Ticks * index, duration.Timescale * count));
             }
 
             return;

@@ -68,7 +68,7 @@ internal sealed class WebVttIsoDecoder : CueCollector
     {
         string body = SidecarBridge.OneBlock(box.Payload);
         string idLine = box.Identifier is { Length: > 0 } id && !id.Contains("-->", StringComparison.Ordinal) ? id.Replace('\n', ' ') + "\n" : string.Empty;
-        string text = string.Concat("WEBVTT\n\n", idLine, SidecarBridge.Millis(start, '.'), " --> ", SidecarBridge.Millis(end > start ? end : start + new MediaTime(1, 1000), '.'),
+        string text = string.Concat("WEBVTT\n\n", idLine, SidecarBridge.Millis(start, '.'), " --> ", SidecarBridge.Millis(end > start ? end : TimeBounds.Add(start, new MediaTime(1, 1000)), '.'),
             box.Settings is { Length: > 0 } s ? " " + s.Replace('\n', ' ') : string.Empty, "\n", body.Length == 0 ? " " : body, "\n");
         SubtitleDocument doc = SubtitleFormats.WebVtt.ReadText(text, Defects, Limits);
         if (doc.Cues.Count == 0)
@@ -207,10 +207,10 @@ internal sealed class XmlSubtitleIsoDecoder : CueCollector
         _first ??= doc;
 
         // Times inside the document count from the start of the track's timeline (observed in MP4Box-written files), so they only shift by the offset between decode and presentation time.
-        MediaTime shift = start - info.Pts;
+        MediaTime shift = TimeBounds.Subtract(start, info.Pts);
         foreach (SubtitleCue c in doc.Cues)
         {
-            SubtitleCue moved = c with { Start = c.Start + shift, End = c.End + shift };
+            SubtitleCue moved = c with { Start = TimeBounds.Add(c.Start, shift), End = TimeBounds.Add(c.End, shift) };
             (long, long, long, long, string, string?) key = (moved.Start.Ticks, moved.Start.Timescale, moved.End.Ticks, moved.End.Timescale, moved.Text, moved.Id);
             if (_seen.Add(key))
             {
