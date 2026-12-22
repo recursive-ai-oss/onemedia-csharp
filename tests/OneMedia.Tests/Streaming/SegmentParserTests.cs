@@ -364,6 +364,7 @@ public class SegmentParserTests
     [InlineData("muxed.mp4")]
     [InlineData("muxed-vp9.webm+unknown")]
     [InlineData("audio-vorbis.webm")]
+    [Trait("Browser", "allocation")]
     public void ReadingAllocatesNothingOnceWarm(string name)
     {
         AllocationGuard.RequireOptimised();

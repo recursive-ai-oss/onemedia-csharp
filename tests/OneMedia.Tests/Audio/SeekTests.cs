@@ -77,5 +77,25 @@ public class SeekTests
         source.SeekToFrame(source.LengthFrames / 2, out _);
         List<(byte[] Data, long End)> rest = ReadPackets(source);
         Assert.Equal(all[^1].End, rest[^1].End);
+
+        using MediaFile again = Media.Open(Fixture("opus.mp4"));
+        MediaTrackPacketSource fresh = MediaTrackPacketSource.Create(again.Demuxer!, again.Audio!);
+        using IAudioDecoder decoder = MediaAudioExtensions.CreateRegistry().GetCodec(fresh.Codec).CreateDecoder(fresh, new AudioLimits());
+        long whole = Count(decoder);
+        decoder.Seek(whole / 2);
+        Assert.Equal(whole - whole / 2, Count(decoder));
+    }
+
+    private static long Count(IAudioDecoder decoder)
+    {
+        float[] buffer = new float[4096 * decoder.Format.Channels];
+        long total = 0;
+        int got;
+        while ((got = decoder.Read(buffer)) > 0)
+        {
+            total += got;
+        }
+
+        return total;
     }
 }

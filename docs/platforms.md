@@ -19,7 +19,7 @@ checked on every change rather than assumed.
 
 Last full run: Chromium 140.0.7339.16 through Playwright 1.55.0, x64 Linux, Release, about 9 minutes: **1,713 passed, 0 failed, 1 skipped, 13 excluded** test cases. The normal run of the same sources reports 1,729 cases and the same 1 skip; the 15 cases the browser run does not execute are the 13 excluded methods (two are theories with 3 and 2 rows).
 
-Since that run the `md5` exclusion is gone (OneAudio 1.7.2 hashes with a managed MD5): the FLAC `MakePlayable` test now runs in the browser suite, and a filtered run (`--filter FlacInMp4`) passes in the same Chromium, so a full run now has 12 excluded methods.
+Since that run the `md5` exclusion is gone (OneAudio 1.7.2 hashes with a managed MD5): the FLAC `MakePlayable` test now runs in the browser suite, and a filtered run (`--filter FlacInMp4`) passes in the same Chromium, so a full run now has 13 excluded methods.
 
 ## Excluded tests
 
@@ -29,7 +29,7 @@ the test as excluded, per category, and prints the counts. A test is excluded on
 | Category | Why a browser cannot run it | Tests |
 |---|---|---|
 | `concurrency` | The test needs another thread or a timer to act while the code under test blocks: a writer appending to a file that a growing-file reader waits on, a cancellation timer firing during a synchronous wait. There is one thread, and a timer cannot fire while it is busy. | 3 |
-| `allocation` | Asserts zero allocated bytes per packet on the optimising JIT. The browser runtime interprets the code, and the interpreter allocates for its own frames (a constant 40 to 1,000 bytes per packet in the runs, not growing with our code). The zero-allocation gate is held by the normal suite and the NativeAOT build. | 5 |
+| `allocation` | Asserts zero allocated bytes per packet on the optimising JIT. The browser runtime interprets the code, and the interpreter allocates for its own frames (a constant 40 to 1,000 bytes per packet in the runs, not growing with our code). The zero-allocation gate is held by the normal suite and the NativeAOT build. | 6 |
 | `timing` | Asserts a wall-clock bound on a seek (30 s allowed for work that takes milliseconds natively); the interpreter is 10 to 100 times slower. | 1 |
 | `process` | Reads the id of the running process or starts one, or watches the directory: the browser has no processes and no `FileSystemWatcher`. | 2 |
 | `filesystem` | Asserts Unix file permissions (read-only directory, mode bits kept by `Save`); the virtual file system has no permission model. | 1 |

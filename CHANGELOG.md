@@ -22,6 +22,7 @@ Update if you read files you did not create: this release fixes ways a damaged f
 
 ### Changed
 
+- `RecursiveAI.OneMedia.Audio` uses OneAudio 1.9.1, which checks where a seek landed: in Matroska and WebM files whose AAC or Opus audio starts later than the video, seeking no longer hangs or plays sound from too early, and Vorbis in Matroska and WebM can be seeked.
 - New limits, each reported as a defect or `MediaLimitExceededException`: a movie fragment has at most 1024 track fragments; a stripped Matroska frame header of more than 4096 bytes is not restored; the pictures a bitmap subtitle decoder produces total at most `MaxAllocationBytes` plus 4096 bytes for each byte it was given.
 
 ## [1.0.2] - 2026-11-03
