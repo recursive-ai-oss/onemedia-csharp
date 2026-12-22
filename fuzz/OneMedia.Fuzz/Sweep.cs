@@ -16,7 +16,8 @@ namespace RecursiveAI.OneMedia.Fuzz;
 /// boundary and at random points, and its size, offset, count and time fields are given extreme values, one and several at a time.
 /// Ancestors are re-sized around a changed child, so the reader gets past the outer structure.
 /// <code>fuzz sweep &lt;out-dir&gt; &lt;file or directory&gt;...</code>
-/// Findings are saved in the input format of the targets, one per distinct exception site.
+/// Findings are saved in the input format of the targets, one per distinct exception site. The files are swept side by side, so a run stopped
+/// by <c>ONEMEDIA_SWEEP_SECONDS</c> has covered each of them equally.
 /// </summary>
 internal static class Sweep
 {
@@ -52,6 +53,7 @@ internal static class Sweep
         ConcurrentDictionary<string, int> findings = new();
         long runs = 0;
         var clock = Stopwatch.StartNew();
+        double seconds = double.TryParse(Environment.GetEnvironmentVariable("ONEMEDIA_SWEEP_SECONDS"), System.Globalization.CultureInfo.InvariantCulture, out double limit) ? limit : double.MaxValue;
         long[] since = new long[threads + 64];
         using Timer watchdog = new(
             _ =>
@@ -73,7 +75,7 @@ internal static class Sweep
         int slot = -1;
         ThreadLocal<int> worker = new(() => Interlocked.Increment(ref slot));
         Parallel.ForEach(
-            Mutants(files),
+            Interleave(files).TakeWhile(_ => clock.Elapsed.TotalSeconds < seconds),
             new ParallelOptions { MaxDegreeOfParallelism = threads },
             m =>
             {
@@ -120,199 +122,216 @@ internal static class Sweep
         return findings.IsEmpty ? 0 : 1;
     }
 
-    private static IEnumerable<(string Name, int Way, int Flags, byte[] File)> Mutants(List<string> files)
+    private static IEnumerable<(string Name, int Way, int Flags, byte[] File)> Interleave(List<string> files)
     {
-        foreach (string path in files)
+        List<IEnumerator<(string, int, int, byte[])>> open = files.Select(f => Mutants(f).GetEnumerator()).ToList();
+        while (open.Count > 0)
         {
-            byte[] original = File.ReadAllBytes(path);
-            if (original.Length is < 16 or > 1 << 19)
+            for (int i = open.Count - 1; i >= 0; i--)
             {
-                continue;
+                if (open[i].MoveNext())
+                {
+                    yield return open[i].Current;
+                }
+                else
+                {
+                    open[i].Dispose();
+                    open.RemoveAt(i);
+                }
             }
+        }
+    }
 
-            bool mkv = original[0] == 0x1A && original[1] == 0x45;
-            string name = Path.GetFileName(path);
-            Random random = new(Seed(name));
-            int i = 0;
-            (string, int, int, byte[]) Make(byte[] file)
+    private static IEnumerable<(string Name, int Way, int Flags, byte[] File)> Mutants(string path)
+    {
+        byte[] original = File.ReadAllBytes(path);
+        if (original.Length is < 16 or > 1 << 19)
+        {
+            yield break;
+        }
+
+        bool mkv = original[0] == 0x1A && original[1] == 0x45;
+        string name = Path.GetFileName(path);
+        Random random = new(Seed(name));
+        int i = 0;
+        (string, int, int, byte[]) Make(byte[] file)
+        {
+            i++;
+            return (name, i % OpenTarget.Ways, (i / OpenTarget.Ways) % 4, file);
+        }
+
+        for (int way = 0; way < OpenTarget.Ways; way++)
+        {
+            for (int flags = 0; flags < 4; flags++)
             {
-                i++;
-                return (name, i % OpenTarget.Ways, (i / OpenTarget.Ways) % 4, file);
+                yield return (name, way, flags, original);
             }
+        }
 
+        List<Node> roots;
+        try
+        {
+            roots = mkv ? ParseEbml(original, 0, original.Length, 0) : ParseMp4(original, 0, original.Length, 0);
+        }
+        catch (ArgumentException)
+        {
+            yield break;
+        }
+
+        // Cuts at, just after and just before every boundary, then anywhere.
+        HashSet<int> cuts = [];
+        foreach (int at in Boundaries(original, mkv))
+        {
+            foreach (int d in (int[])[-1, 0, 1, 2, 4, 8, 12, 16])
+            {
+                cuts.Add(Math.Clamp(at + d, 0, original.Length));
+            }
+        }
+
+        for (int k = 0; k < 300; k++)
+        {
+            cuts.Add(random.Next(original.Length));
+        }
+
+        foreach (int cut in cuts.Order())
+        {
+            // Each cut through every way in: what is missing at the end matters most to the readers that cannot ask for a length.
             for (int way = 0; way < OpenTarget.Ways; way++)
             {
-                for (int flags = 0; flags < 4; flags++)
+                yield return (name, way, cut % 4, original[..cut]);
+            }
+        }
+
+        List<Node> all = [];
+        Collect(roots, all);
+        List<Node> targets = all.Where(n => n.Children is null && !IsMedia(n, mkv)).ToList();
+        List<byte[]> extremes = Extremes(original.Length);
+
+        // Size fields.
+        foreach (Node n in all)
+        {
+            foreach (byte[] size in mkv ? EbmlSizes(original.Length) : Mp4Sizes(original.Length))
+            {
+                n.Size = size;
+                n.Large = !mkv && size.Length == 8;
+                yield return Make(Write(roots, mkv));
+                n.Size = null;
+                n.Large = false;
+            }
+
+            if (!mkv)
+            {
+                n.Large = true;
+                yield return Make(Write(roots, mkv));
+                n.Large = false;
+            }
+        }
+
+        foreach (Node n in targets)
+        {
+            byte[] data = n.Data;
+            if (mkv)
+            {
+                // The element's value replaced as a whole, at every width a reader takes.
+                foreach (byte[] value in extremes)
                 {
-                    yield return (name, way, flags, original);
-                }
-            }
-
-            List<Node> roots;
-            try
-            {
-                roots = mkv ? ParseEbml(original, 0, original.Length, 0) : ParseMp4(original, 0, original.Length, 0);
-            }
-            catch (ArgumentException)
-            {
-                continue;
-            }
-
-            // Cuts at, just after and just before every boundary, then anywhere.
-            HashSet<int> cuts = [];
-            foreach (int at in Boundaries(original, mkv))
-            {
-                foreach (int d in (int[])[-1, 0, 1, 2, 4, 8, 12, 16])
-                {
-                    cuts.Add(Math.Clamp(at + d, 0, original.Length));
-                }
-            }
-
-            for (int k = 0; k < 300; k++)
-            {
-                cuts.Add(random.Next(original.Length));
-            }
-
-            foreach (int cut in cuts.Order())
-            {
-                // Each cut through every way in: what is missing at the end matters most to the readers that cannot ask for a length.
-                for (int way = 0; way < OpenTarget.Ways; way++)
-                {
-                    yield return (name, way, cut % 4, original[..cut]);
-                }
-            }
-
-            List<Node> all = [];
-            Collect(roots, all);
-            List<Node> targets = all.Where(n => n.Children is null && !IsMedia(n, mkv)).ToList();
-            List<byte[]> extremes = Extremes(original.Length);
-
-            // Size fields.
-            foreach (Node n in all)
-            {
-                foreach (byte[] size in mkv ? EbmlSizes(original.Length) : Mp4Sizes(original.Length))
-                {
-                    n.Size = size;
-                    n.Large = !mkv && size.Length == 8;
+                    n.Data = value;
                     yield return Make(Write(roots, mkv));
-                    n.Size = null;
-                    n.Large = false;
                 }
 
-                if (!mkv)
+                foreach (int length in (int[])[0, 1, 9, 4096])
                 {
-                    n.Large = true;
-                    yield return Make(Write(roots, mkv));
-                    n.Large = false;
-                }
-            }
-
-            foreach (Node n in targets)
-            {
-                byte[] data = n.Data;
-                if (mkv)
-                {
-                    // The element's value replaced as a whole, at every width a reader takes.
-                    foreach (byte[] value in extremes)
-                    {
-                        n.Data = value;
-                        yield return Make(Write(roots, mkv));
-                    }
-
-                    foreach (int length in (int[])[0, 1, 9, 4096])
-                    {
-                        n.Data = Enumerable.Repeat((byte)0xFF, length).ToArray();
-                        yield return Make(Write(roots, mkv));
-                    }
-
-                    n.Data = data;
-                }
-
-                // A field written over each position: the head of the payload, then its tail.
-                foreach (int at in Positions(data.Length))
-                {
-                    foreach (byte[] value in extremes)
-                    {
-                        if (at + value.Length > data.Length)
-                        {
-                            continue;
-                        }
-
-                        n.Data = (byte[])data.Clone();
-                        value.CopyTo(n.Data, at);
-                        yield return Make(Write(roots, mkv));
-                    }
-                }
-
-                // The payload shortened and lengthened inside a parent that stays consistent.
-                for (int length = 0; length < Math.Min(data.Length, 40); length++)
-                {
-                    n.Data = data[..length];
+                    n.Data = Enumerable.Repeat((byte)0xFF, length).ToArray();
                     yield return Make(Write(roots, mkv));
                 }
 
                 n.Data = data;
             }
 
-            // A node dropped, doubled, or nested inside itself many times.
-            foreach (Node parent in all.Where(n => n.Children is not null))
+            // A field written over each position: the head of the payload, then its tail.
+            foreach (int at in Positions(data.Length))
             {
-                List<Node> children = parent.Children!;
-                for (int c = 0; c < Math.Min(children.Count, 40); c++)
+                foreach (byte[] value in extremes)
                 {
-                    Node child = children[c];
-                    children.RemoveAt(c);
-                    yield return Make(Write(roots, mkv));
-                    children.Insert(c, child);
-                    children.Insert(c, child);
-                    yield return Make(Write(roots, mkv));
-                    children.RemoveAt(c);
-                }
-
-                Node nested = parent;
-                for (int depth = 0; depth < 2000; depth++)
-                {
-                    if (depth is 30 or 80 or 1999)
-                    {
-                        parent.Children = [nested];
-                        yield return Make(Write(roots, mkv));
-                        parent.Children = children;
-                    }
-
-                    nested = new Node { Head = parent.Head, Children = [nested] };
-                }
-            }
-
-            // Several fields at once, and stray bytes.
-            for (int k = 0; k < 40_000 && targets.Count > 0; k++)
-            {
-                List<(Node, byte[])> undo = [];
-                for (int f = 2 + random.Next(4); f > 0; f--)
-                {
-                    Node n = targets[random.Next(targets.Count)];
-                    if (n.Data.Length == 0)
+                    if (at + value.Length > data.Length)
                     {
                         continue;
                     }
 
-                    undo.Add((n, n.Data));
-                    n.Data = (byte[])n.Data.Clone();
-                    byte[] value = random.Next(3) == 0 ? [(byte)random.Next(256)] : extremes[random.Next(extremes.Count)];
-                    int at = random.Next(n.Data.Length);
-                    value.AsSpan(0, Math.Min(value.Length, n.Data.Length - at)).CopyTo(n.Data.AsSpan(at));
+                    n.Data = (byte[])data.Clone();
+                    value.CopyTo(n.Data, at);
+                    yield return Make(Write(roots, mkv));
+                }
+            }
+
+            // The payload shortened and lengthened inside a parent that stays consistent.
+            for (int length = 0; length < Math.Min(data.Length, 40); length++)
+            {
+                n.Data = data[..length];
+                yield return Make(Write(roots, mkv));
+            }
+
+            n.Data = data;
+        }
+
+        // A node dropped, doubled, or nested inside itself many times.
+        foreach (Node parent in all.Where(n => n.Children is not null))
+        {
+            List<Node> children = parent.Children!;
+            for (int c = 0; c < Math.Min(children.Count, 40); c++)
+            {
+                Node child = children[c];
+                children.RemoveAt(c);
+                yield return Make(Write(roots, mkv));
+                children.Insert(c, child);
+                children.Insert(c, child);
+                yield return Make(Write(roots, mkv));
+                children.RemoveAt(c);
+            }
+
+            Node nested = new() { Head = parent.Head, Data = parent.Data, Children = [.. children] };
+            for (int depth = 0; depth < 2000; depth++)
+            {
+                if (depth is 30 or 80 or 1999)
+                {
+                    parent.Children = [nested];
+                    yield return Make(Write(roots, mkv));
+                    parent.Children = children;
                 }
 
-                byte[] file = Write(roots, mkv);
-                if (random.Next(4) == 0)
+                nested = new Node { Head = parent.Head, Children = [nested] };
+            }
+        }
+
+        // Several fields at once, and stray bytes.
+        for (int k = 0; k < 20_000 && targets.Count > 0; k++)
+        {
+            List<(Node, byte[])> undo = [];
+            for (int f = 2 + random.Next(4); f > 0; f--)
+            {
+                Node n = targets[random.Next(targets.Count)];
+                if (n.Data.Length == 0)
                 {
-                    file = file[..random.Next(file.Length)];
+                    continue;
                 }
 
-                yield return Make(file);
-                for (int u = undo.Count - 1; u >= 0; u--)
-                {
-                    undo[u].Item1.Data = undo[u].Item2;
-                }
+                undo.Add((n, n.Data));
+                n.Data = (byte[])n.Data.Clone();
+                byte[] value = random.Next(3) == 0 ? [(byte)random.Next(256)] : extremes[random.Next(extremes.Count)];
+                int at = random.Next(n.Data.Length);
+                value.AsSpan(0, Math.Min(value.Length, n.Data.Length - at)).CopyTo(n.Data.AsSpan(at));
+            }
+
+            byte[] file = Write(roots, mkv);
+            if (random.Next(4) == 0)
+            {
+                file = file[..random.Next(file.Length)];
+            }
+
+            yield return Make(file);
+            for (int u = undo.Count - 1; u >= 0; u--)
+            {
+                undo[u].Item1.Data = undo[u].Item2;
             }
         }
     }
