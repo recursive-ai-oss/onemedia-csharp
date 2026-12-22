@@ -11,6 +11,7 @@ namespace RecursiveAI.OneMedia.Tests;
 /// Tests for the writer fixes: padding that is generated and never held, in-place writes that touch only the bytes that change, padding left behind a
 /// growing edit, date warnings, recognisable temporary files and their cleanup, and the real shortfall of a refused in-place edit.
 /// </summary>
+[Collection(AllocationMeasurements.Name)]
 public sealed class WriterFixTests : IDisposable
 {
     private readonly string _dir = Path.Combine(Path.GetTempPath(), "onemedia-writerfix-" + Guid.NewGuid().ToString("N")[..8]);

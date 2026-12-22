@@ -5,6 +5,7 @@ using RecursiveAI.OneMedia.Matroska;
 
 namespace RecursiveAI.OneMedia.Tests.Streaming;
 
+[Collection(AllocationMeasurements.Name)]
 public class SegmentParserTests
 {
     public static TheoryData<string> Fixtures =>
