@@ -380,6 +380,74 @@ public class MatroskaDemuxTests
         Assert.Equal(3, p.Data.Length);
     }
 
+    private static byte[] Fixed8(long v)
+    {
+        byte[] b = new byte[8];
+        System.Buffers.Binary.BinaryPrimitives.WriteInt64BigEndian(b, v);
+        return b;
+    }
+
+    // SeekPositions and CueClusterPositions near the largest 64-bit number. long.MaxValue also overflows when added to the Segment's offset.
+    [Theory]
+    [InlineData(long.MaxValue)]
+    [InlineData(long.MaxValue - 1000)]
+    public async Task PositionsNearTheLargestOffsetAreDefectsInEverySource(long position)
+    {
+        byte[] SeekTo(byte[] id) => El(0x4DBB, Bin(0x53AB, id), Bin(0x53AC, Fixed8(position)));
+        byte[] seekHead = El(0x114D9B74,
+            SeekTo([0x1C, 0x53, 0xBB, 0x6B]),   // Cues
+            SeekTo([0x12, 0x54, 0xC3, 0x67]),   // Tags
+            SeekTo([0x19, 0x41, 0xA4, 0x69]),   // Attachments
+            SeekTo([0x11, 0x4D, 0x9B, 0x74]),   // another SeekHead
+            SeekTo([0x15, 0x49, 0xA9, 0x66]));  // Info
+        byte[] cluster = ClusterElement(0, Simple1(0, true, Fill(3, 1)));
+        byte[] badCues = El(Cues, El(0xBB, U(0xB3, 0), El(0xB7, U(0xF7, 1), Bin(0xF1, Fixed8(position)))));
+
+        // The first file has its Cues position in the SeekHead; the second has Cues whose Cluster position is the huge one; the third has its
+        // Tracks after the Clusters, so opening it follows the SeekHead.
+        byte[] seekHeadFile = Cat(Header(), SegmentElement(seekHead, InfoElement(), TracksElement(Track(1, 1, "V_VP8")), cluster));
+        byte[] cuesFile = Cat(Header(), SegmentElement(InfoElement(), TracksElement(Track(1, 1, "V_VP8")), badCues, cluster));
+        byte[] lateTracks = Cat(Header(), SegmentElement(El(0x114D9B74, SeekTo([0x16, 0x54, 0xAE, 0x6B])), cluster, TracksElement(Track(1, 1, "V_VP8"))));
+
+        string path = Path.GetTempFileName();
+        try
+        {
+            foreach (byte[] file in new[] { seekHeadFile, cuesFile, lateTracks })
+            {
+                File.WriteAllBytes(path, file);
+                foreach (Func<IMediaSource> source in new Func<IMediaSource>[]
+                {
+                    () => new MemoryMediaSource(file), () => new StreamMediaSource(new MemoryStream(file)), () => FileMediaSource.Open(path),
+                })
+                {
+                    using (MatroskaDemuxer d = MatroskaDemuxer.Open(source()))
+                    {
+                        _ = d.ReadMetadata();
+                        d.Seek(new MediaTime(500, 1000));
+                        ReadAll(d);
+                        d.Seek(MediaTime.Zero, SeekMode.NextKeyframe);
+                        ReadAll(d);
+                        if (file == seekHeadFile)
+                        {
+                            Assert.Contains(d.Defects, x => x.Kind == DefectKind.SizeExceedsFile);
+                        }
+                    }
+
+                    await using MatroskaAsyncDemuxer a = await MatroskaAsyncDemuxer.OpenAsync((IAsyncMediaSource)source());
+                    _ = await a.ReadMetadataAsync();
+                    await a.SeekAsync(new MediaTime(500, 1000));
+                    while (await a.ReadPacketAsync())
+                    {
+                    }
+                }
+            }
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
     [Fact]
     public void SeekUsesCuesAndFallsBackToClusters()
     {

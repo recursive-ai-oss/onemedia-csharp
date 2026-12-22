@@ -180,3 +180,10 @@ public readonly record struct MatroskaSeekEntry(uint Id, long Position);
 /// <param name="ClusterPosition">CueClusterPosition: the Cluster's offset from the first byte of the Segment's data.</param>
 /// <param name="RelativePosition">CueRelativePosition: the Block's offset inside the Cluster's data, or -1 when absent.</param>
 public readonly record struct MatroskaCuePoint(long Time, long Track, long ClusterPosition, long RelativePosition);
+
+internal static class SegmentPositions
+{
+    // The source offset of a SeekPosition or CueClusterPosition. The position comes from the file and can be so large that adding it would
+    // wrap around to a negative offset; it stops at the largest offset instead, which is past the end of any source.
+    public static long ToOffset(long segmentStart, long position) => position > long.MaxValue - segmentStart ? long.MaxValue : segmentStart + position;
+}

@@ -125,11 +125,30 @@ public sealed class FileMediaSource : IMediaSource, IAsyncMediaSource
         }
     }
 
+    // Past the end the system is not asked: it rejects the largest offsets with an IOException. The size is read again before saying so, since
+    // a file that is being written may have grown.
+    private bool IsPastEnd(long offset)
+    {
+        if (offset < Length)
+        {
+            return false;
+        }
+
+        // As after a short read: the next call for the length looks at the file again.
+        Volatile.Write(ref _length, -1);
+        return offset >= RandomAccess.GetLength(_handle);
+    }
+
     /// <inheritdoc />
     public int Read(long offset, Span<byte> destination, CancellationToken cancellationToken = default)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(offset);
         cancellationToken.ThrowIfCancellationRequested();
+        if (IsPastEnd(offset))
+        {
+            return 0;
+        }
+
         int total = 0;
         while (total < destination.Length)
         {
@@ -155,6 +174,12 @@ public sealed class FileMediaSource : IMediaSource, IAsyncMediaSource
             // A single-threaded host has no thread to finish a file read on, and a caller that blocks on this task would wait forever,
             // so the read happens here and the task is already complete when it is returned.
             return Read(offset, destination.Span, cancellationToken);
+        }
+
+        cancellationToken.ThrowIfCancellationRequested();
+        if (IsPastEnd(offset))
+        {
+            return 0;
         }
 
         int total = 0;
@@ -235,6 +260,12 @@ public sealed class StreamMediaSource : IMediaSource, IAsyncMediaSource
         _gate.Wait(cancellationToken);
         try
         {
+            // Some streams refuse to be positioned far past their end (a MemoryStream past 2 GiB), with their own exceptions.
+            if (offset >= _stream.Length)
+            {
+                return 0;
+            }
+
             _stream.Position = offset;
             return _stream.ReadAtLeast(destination, destination.Length, throwOnEndOfStream: false);
         }
@@ -251,6 +282,11 @@ public sealed class StreamMediaSource : IMediaSource, IAsyncMediaSource
         await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
+            if (offset >= _stream.Length)
+            {
+                return 0;
+            }
+
             _stream.Position = offset;
             return await _stream.ReadAtLeastAsync(destination, destination.Length, throwOnEndOfStream: false, cancellationToken).ConfigureAwait(false);
         }

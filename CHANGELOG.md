@@ -10,6 +10,8 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ### Fixed
 
+- `StreamMediaSource` and `FileMediaSource` threw `ArgumentOutOfRangeException` or `IOException` for a read far past the end, which a crafted offset in a file could cause. Such a read now returns nothing, as with `MemoryMediaSource`, so the reader reports its usual defect.
+- A Matroska SeekPosition or CueClusterPosition near the largest 64-bit number wrapped around to a negative offset, and opening, seeking or reading the metadata threw `ArgumentOutOfRangeException`.
 - A crafted MP4 whose sample offset was close to the largest 64-bit number passed the end-of-file check, so that reading it from a `StreamMediaSource` threw `ArgumentOutOfRangeException` instead of reporting a defect. It is now reported as a sample past the end of the file.
 - A movie fragment whose `tfhd`, `tfdt` or `trun` box was shorter than its version or flags call for was read with values taken from the box after it. The short box is now reported as a defect and skipped.
 

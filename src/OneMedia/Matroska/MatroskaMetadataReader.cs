@@ -35,7 +35,7 @@ internal static class MatroskaMetadataReader
                 foreach (MatroskaSeekEntry s in seekEntries)
                 {
                     List<ByteRange>? list = s.Id == MatroskaIds.Tags ? located.Tags : s.Id == MatroskaIds.Attachments ? located.Attachments : null;
-                    long at = segmentDataOffset + s.Position;
+                    long at = SegmentPositions.ToOffset(segmentDataOffset, s.Position);
                     if (list is not null && s.Position >= 0 && !list.Exists(r => r.Offset == at) && TryElementRange(source, at, s.Id, out ByteRange r))
                     {
                         list.Add(r);
@@ -81,7 +81,7 @@ internal static class MatroskaMetadataReader
 
         foreach (MatroskaSeekEntry s in seekEntries)
         {
-            long at = segmentDataOffset + s.Position;
+            long at = SegmentPositions.ToOffset(segmentDataOffset, s.Position);
             if ((s.Id == MatroskaIds.Tags || s.Id == MatroskaIds.Attachments) && s.Position >= 0 && at < length)
             {
                 (uint id, ByteRange range, bool ok) = await HeaderAtAsync(source, at, head, length, ct).ConfigureAwait(false);

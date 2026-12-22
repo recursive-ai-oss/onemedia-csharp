@@ -526,7 +526,7 @@ internal sealed class MatroskaReader
         {
             if (e.Id == MatroskaIds.Cues)
             {
-                _cuesPos = SegmentStart + e.Position;
+                _cuesPos = SegmentPositions.ToOffset(SegmentStart, e.Position);
                 return;
             }
         }
@@ -621,7 +621,7 @@ internal sealed class MatroskaReader
     /// <summary>Moves to a SeekPosition (relative to the Segment data) and reads the header there, checking it is the element the SeekHead promised.</summary>
     private async ValueTask<ElementHeader> SeekHeaderAsync(long segmentRelative, uint expectedId, CancellationToken ct)
     {
-        long target = SegmentStart + segmentRelative;
+        long target = SegmentPositions.ToOffset(SegmentStart, segmentRelative);
         long length = _in.Length;
         if (segmentRelative < 0 || (length >= 0 && target >= length))
         {
@@ -1605,7 +1605,7 @@ internal sealed class MatroskaReader
         {
             if (c.Track == chosen)
             {
-                points.Add((c.Time, SegmentStart + c.ClusterPosition));
+                points.Add((c.Time, SegmentPositions.ToOffset(SegmentStart, c.ClusterPosition)));
             }
         }
 

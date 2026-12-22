@@ -292,3 +292,103 @@ public class FileSourceLengthTests
         }
     }
 }
+
+public class SourceOffsetTests
+{
+    private static byte[] Pattern(int length) => Enumerable.Range(0, length).Select(i => (byte)((i * 7) + 3)).ToArray();
+
+    public static TheoryData<long> PastTheEnd => [100, 101, int.MaxValue, int.MaxValue + 1L, 1L << 50, long.MaxValue - 4, long.MaxValue];
+
+    [Theory]
+    [MemberData(nameof(PastTheEnd))]
+    public async Task StreamAndFileSourcesReturnNothingPastTheEndAsMemoryDoes(long offset)
+    {
+        byte[] data = Pattern(100);
+        string path = Path.GetTempFileName();
+        try
+        {
+            File.WriteAllBytes(path, data);
+            using MemoryMediaSource memory = new(data);
+            using StreamMediaSource overMemory = new(new MemoryStream(data));
+            using StreamMediaSource overFile = new(File.OpenRead(path));
+            using FileMediaSource file = FileMediaSource.Open(path);
+            foreach (IMediaSource source in new IMediaSource[] { memory, overMemory, overFile, file })
+            {
+                IAsyncMediaSource asynchronous = (IAsyncMediaSource)source;
+                Assert.Equal(0, source.Read(offset, new byte[16]));
+                Assert.Equal(0, await asynchronous.ReadAsync(offset, new byte[16]));
+
+                // The source still works afterwards.
+                Assert.Equal(4, source.Read(96, new byte[16]));
+                Assert.Equal(4, await asynchronous.ReadAsync(96, new byte[16]));
+            }
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    // IMediaSource and IAsyncMediaSource document ArgumentOutOfRangeException for a negative offset: it is the caller's error, not the data's.
+    [Theory]
+    [InlineData(-1L)]
+    [InlineData(long.MinValue)]
+    public async Task ANegativeOffsetIsTheCallersErrorInEverySource(long offset)
+    {
+        string path = Path.GetTempFileName();
+        try
+        {
+            using MemoryMediaSource memory = new(Pattern(10));
+            using StreamMediaSource stream = new(new MemoryStream(Pattern(10)));
+            using FileMediaSource file = FileMediaSource.Open(path);
+            foreach (IMediaSource source in new IMediaSource[] { memory, stream, file })
+            {
+                Assert.Throws<ArgumentOutOfRangeException>(() => source.Read(offset, new byte[4]));
+                await Assert.ThrowsAsync<ArgumentOutOfRangeException>(async () => await ((IAsyncMediaSource)source).ReadAsync(offset, new byte[4]));
+            }
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    private sealed class FailingStream : MemoryStream
+    {
+        public FailingStream() : base(new byte[100]) { }
+        public override int Read(Span<byte> buffer) => throw new IOException("the disk is gone");
+        public override int Read(byte[] buffer, int offset, int count) => throw new IOException("the disk is gone");
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default) => throw new IOException("the disk is gone");
+    }
+
+    [Fact]
+    public async Task AReadErrorInsideTheStreamStillComesThrough()
+    {
+        using StreamMediaSource source = new(new FailingStream());
+        Assert.Equal("the disk is gone", Assert.Throws<IOException>(() => source.Read(0, new byte[4])).Message);
+        await Assert.ThrowsAsync<IOException>(async () => await source.ReadAsync(0, new byte[4]));
+    }
+
+    [Fact]
+    public void AFileThatGrewIsReadPastItsEarlierEnd()
+    {
+        string path = Path.GetTempFileName();
+        try
+        {
+            File.WriteAllBytes(path, Pattern(10));
+            using FileMediaSource source = FileMediaSource.Open(path);
+            Assert.Equal(10, source.Length);
+            using (FileStream append = new(path, FileMode.Append, FileAccess.Write, FileShare.ReadWrite))
+            {
+                append.Write(Pattern(10));
+            }
+
+            Assert.Equal(5, source.Read(15, new byte[8]));
+            Assert.Equal(20, source.Length);
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+}
