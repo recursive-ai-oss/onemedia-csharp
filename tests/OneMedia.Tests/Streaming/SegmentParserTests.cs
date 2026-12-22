@@ -186,6 +186,28 @@ public class SegmentParserTests
         }
     }
 
+    // An independent check of the derived durations: ffmpeg's muxer spaced each audio packet from the next by what the earlier one decodes to.
+    [Theory]
+    [InlineData("audio-opus.webm")]
+    [InlineData("audio-vorbis.webm")]
+    [InlineData("muxed-known.webm")]
+    [InlineData("muxed-vp9.webm")]
+    public void DerivedAudioDurationsReachTheNextPacket(string name)
+    {
+        using SegmentParser parser = new(FormatOf(name));
+        List<Seen> seen = PushWhole(parser, Load(name));
+        int audio = parser.Tracks.Single(t => t.Kind == TrackKind.Audio).Index;
+        List<Packet> packets = Packets(seen).Where(p => p.Track == audio).ToList();
+        Assert.True(packets.Count > 20);
+
+        // Block times are whole milliseconds; a Vorbis stream's first packet decodes to nothing, so its spacing may differ.
+        for (int i = 1; i + 1 < packets.Count; i++)
+        {
+            long microseconds = packets[i].Duration.ToTicks(1_000_000, MediaRounding.NearestEven);
+            Assert.InRange((packets[i + 1].Pts - packets[i].Pts) * 1000 - microseconds, -1500, 1500);
+        }
+    }
+
     [Theory]
     [InlineData("video-180.mp4", "video-360.mp4")]
     [InlineData("video-vp9.webm", "video-vp9-360.webm")]
