@@ -722,7 +722,8 @@ internal sealed class IsoBmffEngine
             return false;
         }
 
-        if (offset + size > _fileLength)
+        // Written as a subtraction: an offset from the file can be so large that adding the size to it wraps around.
+        if (offset > _fileLength - size)
         {
             // The data this sample points at was cut off; later samples of the track are usually cut off too, so say so once.
             Report(s, offset, "A sample lies beyond the end of the file.", DefectKind.Truncated);

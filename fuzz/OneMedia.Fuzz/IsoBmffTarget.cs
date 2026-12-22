@@ -8,7 +8,8 @@ namespace RecursiveAI.OneMedia.Fuzz;
 
 /// <summary>
 /// Fuzz target for the ISO BMFF reader. The first input byte picks the path (bit 0: read it as a forward-only stream; bit 1: seek around
-/// after reading; bit 2: also open it through the format registry); the rest is the file. Anything other than a <see cref="MediaException"/> escaping is a finding.
+/// after reading; bit 2: also open it through the format registry; bit 3: read it through a
+/// stream source, which unlike the memory source refuses offsets it cannot express); the rest is the file. Anything other than a <see cref="MediaException"/> escaping is a finding.
 /// </summary>
 internal static class IsoBmffTarget
 {
@@ -46,7 +47,7 @@ internal static class IsoBmffTarget
         {
             using IsoBmffDemuxer d = forward
                 ? IsoBmffDemuxer.Open(new StreamForwardSource(new MemoryStream(file)), options)
-                : IsoBmffDemuxer.Open(new MemoryMediaSource(file), options);
+                : IsoBmffDemuxer.Open((input[0] & 8) != 0 ? new StreamMediaSource(new MemoryStream(file)) : new MemoryMediaSource(file), options);
             Drain(d, 20_000);
             if (seek && d.CanSeek)
             {

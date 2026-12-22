@@ -166,9 +166,16 @@ internal sealed class MovieFragment
 
             int p = pos + 8;
             int boxEnd = pos + (int)boxSize;
-            if (type == BoxTypes.Tfhd && boxEnd - p >= 8)
+            if (type == BoxTypes.Tfhd)
             {
-                uint flags = Be.U32(buf, p) & 0xFFFFFF;
+                // The reads below see the whole movie fragment, so a box too short for its flags would take its fields from the next one.
+                uint flags = boxEnd - p >= 4 ? Be.U32(buf, p) & 0xFFFFFF : 0;
+                if (boxEnd - p < HeaderLength(flags))
+                {
+                    defects.Add(DefectKind.Truncated, DefectSeverity.Error, moofOffset + pos, "A track fragment header box is too short for its flags; the track fragment is skipped.", "isobmff.tfhd-short");
+                    return;
+                }
+
                 uint trackId = Be.U32(buf, p + 4);
                 int q = p + 8;
                 int trackIndex = -1;
@@ -233,14 +240,28 @@ internal sealed class MovieFragment
                 haveHeader = true;
                 runEnd = baseOffset;
             }
-            else if (type == BoxTypes.Tfdt && boxEnd - p >= 8)
+            else if (type == BoxTypes.Tfdt)
             {
+                if (boxEnd - p < (boxEnd > p && buf[p] == 1 ? 12 : 8))
+                {
+                    defects.Add(DefectKind.Truncated, DefectSeverity.Error, moofOffset + pos, "A track fragment decode time box is too short for its version and is ignored.", "isobmff.tfdt-short");
+                    pos = boxEnd;
+                    continue;
+                }
+
                 traf.HasBaseDts = true;
                 traf.BaseDts = buf[p] == 1 ? unchecked((long)Be.U64(buf, p + 4)) : Be.U32(buf, p + 4);
             }
-            else if (type == BoxTypes.Trun && haveHeader && boxEnd - p >= 8)
+            else if (type == BoxTypes.Trun && haveHeader)
             {
-                uint flags = Be.U32(buf, p) & 0xFFFFFF;
+                uint flags = boxEnd - p >= 4 ? Be.U32(buf, p) & 0xFFFFFF : 0;
+                if (boxEnd - p < 8 + ((flags & 0x1) != 0 ? 4 : 0) + ((flags & 0x4) != 0 ? 4 : 0))
+                {
+                    defects.Add(DefectKind.Truncated, DefectSeverity.Error, moofOffset + pos, "A track run box is too short for its flags and is skipped.", "isobmff.trun-short");
+                    pos = boxEnd;
+                    continue;
+                }
+
                 uint count = Be.U32(buf, p + 4);
                 int q = p + 8;
                 long dataStart = runEnd;
@@ -282,6 +303,10 @@ internal sealed class MovieFragment
         traf.DataOffset = runEnd; // reused as the end of this fragment's data until iteration starts
         _trafCount++;
     }
+
+    // §8.8.7: version and flags, track_ID, then the optional fields the flags announce.
+    private static int HeaderLength(uint flags) =>
+        8 + ((flags & 0x1) != 0 ? 8 : 0) + ((flags & 0x2) != 0 ? 4 : 0) + ((flags & 0x8) != 0 ? 4 : 0) + ((flags & 0x10) != 0 ? 4 : 0) + ((flags & 0x20) != 0 ? 4 : 0);
 
     private static long RunDataBytes(TrunRun run, TrafInfo traf, ReadOnlySpan<byte> buf)
     {

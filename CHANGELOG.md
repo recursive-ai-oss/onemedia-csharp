@@ -8,6 +8,11 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 - `SegmentParser`: a push parser for fragmented MP4 and WebM/Matroska byte streams appended in arbitrary pieces, as Media Source Extensions delivers them. It runs synchronously, returns each packet on the append that completes it, reports initialization and media segment boundaries, takes a new initialization segment at any segment boundary, and can be reset in the middle of a segment ([docs/segment-parser.md](docs/segment-parser.md)).
 
+### Fixed
+
+- A crafted MP4 whose sample offset was close to the largest 64-bit number passed the end-of-file check, so that reading it from a `StreamMediaSource` threw `ArgumentOutOfRangeException` instead of reporting a defect. It is now reported as a sample past the end of the file.
+- A movie fragment whose `tfhd`, `tfdt` or `trun` box was shorter than its version or flags call for was read with values taken from the box after it. The short box is now reported as a defect and skipped.
+
 ## [1.0.2] - 2026-11-03
 
 Privacy strip: nothing it has no rule for is left without a mention. Each fix below was checked on the file that showed it ([docs/device-corpus.md](docs/device-corpus.md), [docs/strip.md](docs/strip.md)); the public API only gains members.
