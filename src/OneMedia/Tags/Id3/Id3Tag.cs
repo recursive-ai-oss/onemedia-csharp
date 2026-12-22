@@ -408,7 +408,8 @@ public sealed class Id3Tag : ITagContainer
         limits.CheckTag(expected, offset);
         using MemoryStream input = new(compressed.ToArray());
         using ZLibStream z = new(input, CompressionMode.Decompress);
-        byte[] output = new byte[expected];
+        // Deflate expands by about 1,032 times at most: a larger stated size cannot be filled, and is not allocated.
+        byte[] output = new byte[Math.Min(expected, (compressed.Length * 1040L) + 64)];
         int total = 0;
         while (total < output.Length)
         {

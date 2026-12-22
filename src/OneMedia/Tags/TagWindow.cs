@@ -55,7 +55,8 @@ internal sealed class TagWindow
             return default;
         }
 
-        byte[] big = new byte[count];
+        long length = _source.Length;
+        byte[] big = new byte[length >= 0 ? (int)Math.Min(count, Math.Max(0, length - absolute)) : count];
         int n = _source.Read(absolute, big);
         if (n < count)
         {
