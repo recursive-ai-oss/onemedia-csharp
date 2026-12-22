@@ -122,6 +122,80 @@ internal static class Sweep
         return findings.IsEmpty ? 0 : 1;
     }
 
+    /// <summary>
+    /// Work that grows faster than the file: every kind of box or element repeated until the file is large, with the time and memory each
+    /// such file costs printed when they are out of proportion.
+    /// <code>fuzz repeat &lt;out-dir&gt; &lt;file or directory&gt;...</code>
+    /// </summary>
+    public static int Repeat(string[] args)
+    {
+        Directory.CreateDirectory(args[0]);
+        HashSet<string> seen = [];
+        int slow = 0, runs = 0;
+        foreach (string path in args[1..].SelectMany(a => Directory.Exists(a) ? Directory.GetFiles(a) : [a]).Order(StringComparer.Ordinal))
+        {
+            byte[] original = File.ReadAllBytes(path);
+            if (original.Length is < 16 or > 1 << 19)
+            {
+                continue;
+            }
+
+            bool mkv = original[0] == 0x1A && original[1] == 0x45;
+            List<Node> roots = mkv ? ParseEbml(original, 0, original.Length, 0) : ParseMp4(original, 0, original.Length, 0);
+            List<Node> parents = [new Node { Children = roots }];
+            Collect(roots, parents);
+            foreach (Node parent in parents.Where(n => n.Children is not null))
+            {
+                List<Node> children = parent.Children!;
+                for (int c = 0; c < children.Count; c++)
+                {
+                    Node child = children[c];
+                    string kind = $"{(mkv ? "mkv" : "mp4")}:{Convert.ToHexString(parent.Head)}/{Convert.ToHexString(child.Head)}";
+                    int size = Write([child], mkv).Length;
+                    if (child.Head.Length == 0 || size == 0 || size > 100_000 || !seen.Add(kind))
+                    {
+                        continue;
+                    }
+
+                    foreach (int target in (int[])[256 << 10, 2 << 20])
+                    {
+                        children.InsertRange(c, Enumerable.Repeat(child, Math.Max(1, target / size)));
+                        byte[] file = Write(roots, mkv);
+                        children.RemoveRange(c, Math.Max(1, target / size));
+                        foreach (int way in (int[])[3, 10])
+                        {
+                            runs++;
+                            byte[] input = [(byte)way, 0, .. file];
+                            File.WriteAllBytes(Path.Combine(args[0], "current.bin"), input);
+                            long before = GC.GetAllocatedBytesForCurrentThread();
+                            var clock = Stopwatch.StartNew();
+                            string failure = "";
+                            try
+                            {
+                                OpenTarget.Run(way, 0, file);
+                            }
+                            catch (Exception e)
+                            {
+                                failure = e.GetType().Name + ": " + e.Message.Split('\n')[0];
+                            }
+
+                            long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+                            if (failure.Length > 0 || clock.Elapsed.TotalSeconds > 3 || allocated > 512L << 20)
+                            {
+                                slow++;
+                                Console.WriteLine($"{Path.GetFileName(path)} {kind} way {way}: {file.Length} bytes, {clock.Elapsed.TotalSeconds:F1} s, {allocated >> 20} MiB {failure}");
+                                File.WriteAllBytes(Path.Combine(args[0], $"repeat-{slow:D3}.bin"), input);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        Console.WriteLine($"repeated {seen.Count} kinds: {runs} runs, {slow} out of proportion");
+        return slow == 0 ? 0 : 1;
+    }
+
     private static IEnumerable<(string Name, int Way, int Flags, byte[] File)> Interleave(List<string> files)
     {
         List<IEnumerator<(string, int, int, byte[])>> open = files.Select(f => Mutants(f).GetEnumerator()).ToList();

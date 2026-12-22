@@ -54,6 +54,7 @@ internal sealed class MovieFragment
     private int _length;
     private TrafInfo[] _trafs = [];
     private int _trafCount;
+    private const int MaxTrackFragments = 4096;
     private long _allowance; // bytes left for samples that are only counted
 
     public long MoofOffset { get; private set; }
@@ -130,6 +131,13 @@ internal sealed class MovieFragment
             if (type == BoxTypes.Traf)
             {
                 limits.CheckElementCount(_trafCount + 1, moofOffset + pos);
+                if (_trafCount >= MaxTrackFragments)
+                {
+                    // Every sample is looked for among all of them, and a real movie fragment has one or a few for each track.
+                    defects.Add(DefectKind.LimitReached, DefectSeverity.Error, moofOffset + pos, $"A movie fragment has more than {MaxTrackFragments} track fragments; the rest are skipped.", "isobmff.traf-count");
+                    break;
+                }
+
                 ParseTraf(pos + hdr, pos + (int)boxSize, moofOffset, tracks, states, defects, limits);
             }
 
