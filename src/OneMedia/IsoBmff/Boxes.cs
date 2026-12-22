@@ -76,6 +76,8 @@ public static class BoxTypes
     public const uint Stsc = 0x73747363;
     /// <summary>Chunk offset box (32-bit).</summary>
     public const uint Stco = 0x7374636F;
+    /// <summary>The extended language tag box (§8.4.6).</summary>
+    public const uint Elng = 0x656C6E67;
     /// <summary>Chunk offset box (64-bit).</summary>
     public const uint Co64 = 0x636F3634;
     /// <summary>Independent and disposable samples box.</summary>

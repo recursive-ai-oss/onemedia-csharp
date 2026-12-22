@@ -393,6 +393,42 @@ public class IsoBmffDemuxTests
     }
 
     [Fact]
+    public void ReadingAFileAllocatesNothingOnceWarm()
+    {
+        AllocationGuard.RequireOptimised();
+        // Large enough that the read-ahead window is refilled many times: every refill is a read of the file.
+        Mp4Builder.TrackSpec video = new() { SampleCount = 400, SizeOf = _ => 4096 };
+        string path = Path.GetTempFileName();
+        try
+        {
+            File.WriteAllBytes(path, Mp4Builder.Build([video], true).ToArray([video]));
+            using FileMediaSource source = FileMediaSource.Open(path);
+            using IsoBmffDemuxer d = IsoBmffDemuxer.Open(source);
+            long Pass()
+            {
+                d.Seek(MediaTime.Zero);
+                long before = GC.GetAllocatedBytesForCurrentThread();
+                int n = 0;
+                while (d.TryReadPacket(out _))
+                {
+                    n++;
+                }
+
+                long used = GC.GetAllocatedBytesForCurrentThread() - before;
+                Assert.Equal(400, n);
+                return used;
+            }
+
+            Pass();
+            Assert.Equal(0, AllocationGuard.Best(Pass));
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
     public void ITunesGaplessTagSetsPrimingAndPadding()
     {
         using IsoBmffDemuxer d = IsoBmffDemuxer.Open(new MemoryMediaSource(File.ReadAllBytes(IsoBmffTestHelpers.Path("family/aac-itunes-gapless.m4a"))));

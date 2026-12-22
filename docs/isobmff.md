@@ -65,7 +65,11 @@ Edit lists are **not applied** to packet times. They are reported in `MediaTrack
 - `EndPadding`: for a single non-empty edit, the media after the end of the edit.
 
 Presentation time on the edited timeline of a packet is `Pts - Priming + StartTime` (rescaled to a common scale); `MediaTrack.PresentationTime(...)` computes it for any container (Matroska `CodecDelay` is subtracted the same way; transport and program streams, whose packet times already include their `StartTime`, get no addition). Only the first non-empty edit is applied. A packet that ends at or before
-the first edit's start (`Pts + Duration <= media_time`) carries `PacketAttributes.Discard`: it is decoded but never shown.
+the first edit's start (`Pts + Duration <= media_time`) carries `PacketAttributes.Discard`: it is decoded but never shown. For video in a file
+that is not fragmented, so does any packet no edit presents, past an edit's end or between edits.
+
+`MediaTrack.Duration` is what is presented (the sum of the edit segments, or the gapless tag's frame count); `MediaDuration` is the media
+header's figure. Fragmented files keep the media figure for both.
 
 ## Sample tables without loading them
 

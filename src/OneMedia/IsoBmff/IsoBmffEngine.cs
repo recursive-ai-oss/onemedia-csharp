@@ -22,6 +22,15 @@ internal sealed class TrackState
     /// <summary>The media time of the first edit's start, in media units: packets that end at or before it are flagged as discardable.</summary>
     public long EditStartTicks { get; init; }
 
+    /// <summary>
+    /// For video, the stretches of media the edit list presents, sorted and not touching, in media units; a sample outside all of them is flagged as
+    /// discardable. Null for other tracks, fragmented files and tracks without edits, where only <see cref="EditStartTicks"/> applies.
+    /// </summary>
+    public (long Start, long End)[]? Presented { get; init; }
+
+    /// <summary>One tick of the movie timescale, in media units rounded up: the rounding a segment duration can carry.</summary>
+    public long EditRounding { get; init; }
+
     /// <summary>Decode time just past the samples the movie box itself describes: where fragments continue when they carry no <c>tfdt</c> (hybrid files).</summary>
     public long FragmentStartDts { get; set; }
 
@@ -91,7 +100,13 @@ internal sealed class IsoBmffEngine
             }
 
             SampleCursor? cursor = t.HasSampleTable && t.SampleCount > 0 ? new SampleCursor(t.Layout, tableSource, defects, fileLength, movie.Range.Offset, count) : null;
-            States[i] = new TrackState { Track = t, Info = info, Cursor = cursor, EditStartTicks = editStart, GroupFrames = info.Kind == TrackKind.Audio && info.Codec == CodecId.Pcm, SamplePackets = SamplePacketsOf(t, info.Kind, info.Codec), PcmFrameBytes = PcmFrameBytesOf(t, info.Kind, info.Codec) };
+            States[i] = new TrackState { Track = t, Info = info, Cursor = cursor, EditStartTicks = editStart, GroupFrames = info.Kind == TrackKind.Audio && info.Codec == CodecId.Pcm, SamplePackets = SamplePacketsOf(t, info.Kind, info.Codec), PcmFrameBytes = PcmFrameBytesOf(t, info.Kind, info.Codec),
+                Presented = info.Kind == TrackKind.Video && !movie.IsFragmented ? PresentedRanges(t, movie.Header.Timescale, info.Timescale) : null,
+                EditRounding = ((info.Timescale - 1) / Math.Max(1L, movie.Header.Timescale)) + 1 };
+            if (t.ExternalEntries is not null)
+            {
+                defects.Add(DefectKind.Unsupported, DefectSeverity.Error, movie.Range.Offset, $"Track {info.Index} keeps media in another file (an external data reference); those samples are not read.", "isobmff.external-data");
+            }
             if (cursor is not null && !cursor.IsValid)
             {
                 States[i].Cursor = null;
@@ -319,7 +334,21 @@ internal sealed class IsoBmffEngine
             duration = MediaTime.Unknown;
         }
 
-        TrackEditInfo edit = BuildEditInfo(t, movie, timescale, kind, codec, entry, duration, ref gaplessUsed, out editStart);
+        TrackEditInfo edit = BuildEditInfo(t, movie, timescale, kind, codec, entry, duration, ref gaplessUsed, out editStart, out MediaTime gapless);
+        // What is presented, as against what the media holds. A fragmented file's movie box states neither for the fragments, so it is left alone.
+        MediaTime presented = duration;
+        if (!movie.IsFragmented)
+        {
+            if (gapless.IsKnown)
+            {
+                presented = gapless;
+            }
+            else if (t.Edits.Count > 0 && EditedDuration(t, movie.Header.Timescale, timescale, duration) is { IsKnown: true } edited)
+            {
+                presented = edited;
+            }
+        }
+
         AudioTrackInfo? audio = null;
         VideoTrackInfo? video = null;
         if (kind == TrackKind.Audio && entry is not null)
@@ -373,7 +402,7 @@ internal sealed class IsoBmffEngine
                 }
             }
 
-            (int fn, int fd) = FrameRate(t, timescale, duration);
+            (int fn, int fd) = FrameRate(t, timescale, duration, tableSource);
             video = new VideoTrackInfo(w, h, t.Header.RotationDegrees, pn, pd, fn, fd);
         }
 
@@ -397,7 +426,8 @@ internal sealed class IsoBmffEngine
             CodecTag = entry?.OriginalFormat,
             Configuration = entry?.Configuration ?? default,
             Timescale = timescale,
-            Duration = duration,
+            Duration = presented,
+            MediaDuration = duration,
             BitRate = DeclaredBitRate(entry),
             BitRateSource = movie.IsFragmented ? null : SampleSizeBitRate(t, timescale, duration, tableSource),
             Edit = edit,
@@ -531,27 +561,162 @@ internal sealed class IsoBmffEngine
         _ => TrackKind.Unknown,
     };
 
-    private static (int Numerator, int Denominator) FrameRate(IsoTrack t, long timescale, MediaTime duration)
+    private static (int Numerator, int Denominator) FrameRate(IsoTrack t, long timescale, MediaTime duration, IMediaSource source)
     {
-        long samples = t.SampleCount;
-        if (samples <= 1 || !duration.IsKnown || duration.Ticks <= 0)
+        (long samples, UInt128 ticks) = DecodeDeltas(t, source);
+        if (samples == 0)
+        {
+            (samples, ticks) = (t.SampleCount, duration.IsKnown && duration.Ticks > 0 ? (ulong)duration.Ticks : 0);
+        }
+
+        if (samples <= 1 || ticks == 0)
         {
             return (0, 0);
         }
 
         // Average rate: samples per media duration, reduced.
         System.Numerics.BigInteger num = (System.Numerics.BigInteger)samples * timescale;
-        System.Numerics.BigInteger den = duration.Ticks;
+        System.Numerics.BigInteger den = (System.Numerics.BigInteger)ticks;
         System.Numerics.BigInteger g = System.Numerics.BigInteger.GreatestCommonDivisor(num, den);
         num /= g;
         den /= g;
         return num > int.MaxValue || den > int.MaxValue ? (0, 0) : ((int)num, (int)den);
     }
 
+    // ISO/IEC 14496-12 §8.6.6: each non-empty edit presents the media from media_time for segment_duration; zero leaves it open to the end.
+    private static (long Start, long End)[]? PresentedRanges(IsoTrack t, uint movieTimescale, long timescale)
+    {
+        List<(long Start, long End)> ranges = [];
+        foreach (EditListEntry e in t.Edits)
+        {
+            if (e.IsEmpty)
+            {
+                continue;
+            }
+
+            long start = Math.Max(0, TimeBounds.Clamp(e.MediaTime, timescale));
+            long length = e.SegmentDuration == 0 || movieTimescale == 0 ? long.MaxValue
+                : e.RateInteger == 0 && e.RateFraction == 0 ? 1 // a dwell shows the one sample at media_time
+                : Rescaled(new MediaTime((long)Math.Min(e.SegmentDuration, long.MaxValue / 2), movieTimescale), timescale);
+            ranges.Add((start, length >= long.MaxValue - start ? long.MaxValue : start + length));
+        }
+
+        if (ranges.Count == 0)
+        {
+            return null;
+        }
+
+        ranges.Sort();
+        int kept = 0;
+        for (int i = 1; i < ranges.Count; i++)
+        {
+            if (ranges[i].Start <= ranges[kept].End)
+            {
+                ranges[kept] = (ranges[kept].Start, Math.Max(ranges[kept].End, ranges[i].End));
+            }
+            else
+            {
+                ranges[++kept] = ranges[i];
+            }
+        }
+
+        ranges.RemoveRange(kept + 1, ranges.Count - kept - 1);
+        return [.. ranges];
+    }
+
+    private static bool IsPresented((long Start, long End)[] ranges, long pts, long duration, long rounding)
+    {
+        // The last range that starts before the sample ends is the only one that can show it.
+        Int128 sampleEnd = (Int128)pts + Math.Max(1, duration);
+        int low = 0, high = ranges.Length;
+        while (low < high)
+        {
+            int middle = (low + high) >> 1;
+            if (ranges[middle].Start < sampleEnd)
+            {
+                low = middle + 1;
+            }
+            else
+            {
+                high = middle;
+            }
+        }
+
+        // Less than the rounding of the segment duration (and than half the sample) inside the end does not count.
+        return low > 0 && (Int128)ranges[low - 1].End - pts > Math.Max(0, Math.Min(rounding, duration / 2));
+    }
+
+    // The length of the edited timeline: every segment, empty ones included. Unknown when the list presents no media or cannot be measured.
+    private static MediaTime EditedDuration(IsoTrack t, uint movieTimescale, long timescale, MediaTime media)
+    {
+        if (movieTimescale == 0)
+        {
+            return MediaTime.Unknown;
+        }
+
+        UInt128 total = 0;
+        long rest = 0; // open-ended edits, in media units
+        bool any = false;
+        foreach (EditListEntry e in t.Edits)
+        {
+            any |= !e.IsEmpty;
+            if (e.SegmentDuration != 0)
+            {
+                total += e.SegmentDuration;
+            }
+            else if (!e.IsEmpty)
+            {
+                if (!media.IsKnown)
+                {
+                    return MediaTime.Unknown;
+                }
+
+                rest = Math.Max(rest, media.Ticks - Math.Clamp(e.MediaTime, 0, media.Ticks));
+            }
+        }
+
+        if (!any || total > (ulong)TimeBounds.Limit(movieTimescale))
+        {
+            return MediaTime.Unknown;
+        }
+
+        long ticks = Rescaled(new MediaTime((long)total, movieTimescale), timescale);
+        ticks = ticks >= long.MaxValue - rest ? long.MaxValue : ticks + rest;
+        return TimeBounds.Allows(ticks, timescale) ? new MediaTime(ticks, timescale) : MediaTime.Unknown;
+    }
+
+    // §8.6.1.2: the decoding time to sample table gives each sample's duration. Their sum is the media's length without composition offsets,
+    // which some writers add to the media header's duration.
+    private static (long Samples, UInt128 Ticks) DecodeDeltas(IsoTrack t, IMediaSource source)
+    {
+        if (!t.Layout.Stts.IsPresent)
+        {
+            return default;
+        }
+
+        long left = t.SampleCount;
+        UInt128 ticks = 0;
+        TableWindow table = new(source, t.Layout.Stts.Offset, t.Layout.Stts.Count * 8);
+        for (long i = 0; i < t.Layout.Stts.Count && left > 0; i++)
+        {
+            if (!table.TryU32(i * 8, out uint count) || !table.TryU32((i * 8) + 4, out uint delta))
+            {
+                return default;
+            }
+
+            long used = Math.Min(left, count);
+            left -= used;
+            ticks += (UInt128)(ulong)used * delta;
+        }
+
+        return (t.SampleCount - left, ticks);
+    }
+
     private static TrackEditInfo BuildEditInfo(IsoTrack t, IsoMovie movie, long timescale, TrackKind kind, CodecId codec, SampleEntry? entry, MediaTime mediaDuration,
-        ref bool gaplessUsed, out long editStartTicks)
+        ref bool gaplessUsed, out long editStartTicks, out MediaTime gaplessDuration)
     {
         editStartTicks = 0;
+        gaplessDuration = MediaTime.Unknown;
         long movieScale = movie.Header.Timescale == 0 ? 1 : movie.Header.Timescale;
         List<EditSegment> segments = [];
         long startTicks = 0; // leading empty edits, in movie timescale units
@@ -607,6 +772,19 @@ internal sealed class IsoBmffEngine
                 gaplessUsed = true;
                 priming = new MediaTime(TimeBounds.Clamp(Rescaled(new MediaTime(delay, rate), timescale), timescale), timescale);
                 endPadding = new MediaTime(TimeBounds.Clamp(Rescaled(new MediaTime(padding, rate), timescale), timescale), timescale);
+
+                // The frame count, when the media can hold it; otherwise what the delay and padding leave of the media.
+                long length = frames > 0 ? Rescaled(new MediaTime(frames, rate), timescale) : long.MaxValue;
+                if (mediaDuration.IsKnown && length > mediaDuration.Ticks)
+                {
+                    length = Math.Max(0, mediaDuration.Ticks - priming.Ticks - endPadding.Ticks);
+                }
+
+                long start = Rescaled(new MediaTime(startTicks, movieScale), timescale);
+                if (length <= TimeBounds.Limit(timescale) && start <= TimeBounds.Limit(timescale) - length)
+                {
+                    gaplessDuration = new MediaTime(start + length, timescale);
+                }
             }
         }
 
@@ -752,6 +930,12 @@ internal sealed class IsoBmffEngine
     private bool Describe(TrackState s, long offset, int size, long dts, long cto, long duration, bool sync, bool disposable, out PacketInfo info)
     {
         info = default;
+        // The offsets of media kept in another file mean nothing here (the open already reported it).
+        if (s.Track.ExternalEntries is { } external && external[Math.Clamp(LastDescriptionIndex - 1, 0, external.Length - 1)])
+        {
+            return false;
+        }
+
         if (size < 0 || offset < 0 || size > _limits.MaxPacketBytes)
         {
             Report(s, offset, "A sample is larger than the packet size limit.", DefectKind.LimitReached);
@@ -779,9 +963,9 @@ internal sealed class IsoBmffEngine
             flags |= PacketAttributes.Disposable;
         }
 
-        if (s.EditStartTicks > 0 && pts + duration <= s.EditStartTicks)
+        if (s.Presented is { } ranges ? !IsPresented(ranges, pts, duration, s.EditRounding) : s.EditStartTicks > 0 && pts + duration <= s.EditStartTicks)
         {
-            // The first edit starts later in the media than this sample ends (encoder priming): it is decoded but not presented.
+            // No edit presents this sample (encoder priming before the first one, or video the edits cut): it is decoded but not shown.
             flags |= PacketAttributes.Discard;
         }
 

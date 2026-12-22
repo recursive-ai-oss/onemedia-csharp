@@ -470,6 +470,12 @@ public sealed class MediaFile : IDisposable, IAsyncDisposable
 
     private static MediaTime PresentedDuration(MediaTrack t)
     {
+        // A reader that has applied the edits or the gapless trim to the track's duration states it there.
+        if (t.MediaDuration != t.Duration)
+        {
+            return t.Duration;
+        }
+
         if (t.Edit.Edits is { Count: > 0 } edits)
         {
             MediaTime total = default;

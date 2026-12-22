@@ -816,7 +816,7 @@ public static class IsoReconstructor
 
         TrackSetup s = new() { Framer = framer, Source = ReconstructionSetupSource.Reference, Codec = t.Codec, SampleRate = t.Audio?.SampleRate ?? 0, Channels = t.Audio?.Channels ?? 0 };
         framer.Track = -1;
-        s.Track = t with { Duration = MediaTime.Unknown, PacketCount = -1, DurationIsPartial = false, Edit = new TrackEditInfo(Priming: t.Edit.Priming) };
+        s.Track = t with { Duration = MediaTime.Unknown, MediaDuration = MediaTime.Unknown, PacketCount = -1, DurationIsPartial = false, Edit = new TrackEditInfo(Priming: t.Edit.Priming) };
         s.Options = CarriedEntryBoxes(d, t);
         if (framer is PcmFramer && t.Audio is { } pcmInfo)
         {

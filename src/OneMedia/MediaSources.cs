@@ -91,7 +91,9 @@ public sealed class FileMediaSource : IMediaSource, IAsyncMediaSource
     public static FileMediaSource Open(string path)
     {
         ArgumentException.ThrowIfNullOrEmpty(path);
-        return new FileMediaSource(File.OpenHandle(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, FileOptions.RandomAccess | FileOptions.Asynchronous), path);
+        // Not FileOptions.Asynchronous: on Windows every synchronous read on an overlapped handle allocates a wait object, and demuxing must
+        // allocate nothing once warm. ReadAsync then runs on the thread pool, as it does on every other system.
+        return new FileMediaSource(File.OpenHandle(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, FileOptions.RandomAccess), path);
     }
 
     /// <summary>

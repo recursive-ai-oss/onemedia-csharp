@@ -189,7 +189,7 @@ public sealed class MediaTrackPacketSource : global::OneAudio.IPacketSource
         bool iso = demuxer.Format == MediaFormatId.IsoBmff;
         // ISO/IEC 14496-12 §8.8: in a fragmented file the movie box's durations describe only the samples it holds; the fragments that follow are not
         // counted, so such a duration is no length for the track.
-        MediaTime trackDuration = track.DurationIsPartial ? MediaTime.Unknown : track.Duration;
+        MediaTime trackDuration = track.DurationIsPartial ? MediaTime.Unknown : track.MediaDuration;
         int rate = track.Audio?.SampleRate ?? 0;
         int channels = track.Audio?.Channels ?? 0;
         ReadOnlyMemory<byte> config = default;

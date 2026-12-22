@@ -1,3 +1,4 @@
+using System.Globalization;
 using RecursiveAI.OneMedia.Codecs.Aac;
 using RecursiveAI.OneMedia.Codecs.Ac3;
 using RecursiveAI.OneMedia.Codecs.Amr;
@@ -78,6 +79,7 @@ public static class CodecParameterReader
             case "aac":
                 {
                     ReadOnlyMemory<byte> asc = data;
+                    int objectType = 0x40;
                     if (string.Equals(format, "esds", StringComparison.OrdinalIgnoreCase))
                     {
                         if (!EsDescriptor.TryParse(data, out EsDescriptor? es) || es!.DecoderSpecificInfo.IsEmpty)
@@ -86,6 +88,7 @@ public static class CodecParameterReader
                         }
 
                         asc = es.DecoderSpecificInfo;
+                        objectType = es.ObjectTypeIndication;
                     }
 
                     if (!AudioSpecificConfig.TryParse(asc.Span, out AudioSpecificConfig config))
@@ -94,6 +97,12 @@ public static class CodecParameterReader
                     }
 
                     parameters = config.Describe();
+                    if (objectType is >= 0x66 and <= 0x68)
+                    {
+                        // RFC 6381 §3.3: the audio object type suffix belongs to object type indication 0x40 alone; MPEG-2 AAC is named by its own.
+                        parameters = parameters with { Rfc6381 = string.Create(CultureInfo.InvariantCulture, $"mp4a.{objectType:x2}") };
+                    }
+
                     return true;
                 }
 
