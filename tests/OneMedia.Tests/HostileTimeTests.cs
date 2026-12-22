@@ -221,4 +221,15 @@ public class HostileTimeTests
         Assert.Contains(DefectKind.Truncated, defects);
         Assert.True(clock.Elapsed.TotalSeconds < 2);
     }
+
+    [Fact]
+    public void MoreTrackFragmentsInOneMovieFragmentThanAnyFileHas()
+    {
+        byte[] source = System.IO.File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "testdata", "segments", "audio-aac.mp4"));
+        byte[] init = source[..(source.AsSpan().IndexOf("moof"u8) - 4)];
+        byte[] traf = Box("traf", Full("tfhd", 0, 0x020000, U32(1)));
+        byte[] moof = Box("moof", [Full("mfhd", 0, 0, U32(1)), .. Enumerable.Repeat(traf, 2000)]);
+        (_, List<DefectKind> defects) = ReadAll(Cat(init, moof, Box("mdat", new byte[16])));
+        Assert.Contains(DefectKind.LimitReached, defects);
+    }
 }

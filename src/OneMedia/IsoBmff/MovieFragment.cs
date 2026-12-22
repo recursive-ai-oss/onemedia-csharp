@@ -54,7 +54,7 @@ internal sealed class MovieFragment
     private int _length;
     private TrafInfo[] _trafs = [];
     private int _trafCount;
-    private const int MaxTrackFragments = 4096;
+    private const int MaxTrackFragments = 1024;
     private long _allowance; // bytes left for samples that are only counted
 
     public long MoofOffset { get; private set; }
