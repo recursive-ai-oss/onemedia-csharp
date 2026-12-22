@@ -4,21 +4,25 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ## [Unreleased]
 
+## [1.1.0] - YYYY-MM-DD
+
+Update if you read files you did not create: this release fixes ways a damaged file could make reading it take far more time or memory than its size warrants, or throw an exception other than a `MediaException`.
+
 ### Added
 
 - `SegmentParser`: a push parser for fragmented MP4 and WebM/Matroska byte streams appended in arbitrary pieces, as Media Source Extensions delivers them. It runs synchronously, returns each packet on the append that completes it, reports initialization and media segment boundaries, takes a new initialization segment at any segment boundary, and can be reset in the middle of a segment ([docs/segment-parser.md](docs/segment-parser.md)).
 
 ### Fixed
 
+- Damaged MP4 and Matroska files, and streams that cannot seek, are now held to limits in proportion to the data actually there, for processing time and memory, including in metadata and bitmap subtitle reading.
+- Damaged values (times, durations, positions, offsets and truncated structures) that caused `OverflowException`, `ArgumentOutOfRangeException` or `IOException`, or were silently misread, are now reported as defects, ignored or limited.
 - `MediaTrackPacketSource.SeekToFrame` reported the position the container landed on rather than where the first packet it returns begins: Matroska and WebM could be a cluster out and start after the target, Opus in Matroska was out by the pre-skip, and Vorbis and FLAC positions were computed at 48 kHz whatever the track's rate. After a seek, Opus in MP4 also lost the end trim its edit list states.
-- `StreamMediaSource` and `FileMediaSource` threw `ArgumentOutOfRangeException` or `IOException` for a read far past the end, which a crafted offset in a file could cause. Such a read now returns nothing, as with `MemoryMediaSource`, so the reader reports its usual defect.
-- A Matroska SeekPosition or CueClusterPosition near the largest 64-bit number wrapped around to a negative offset, and opening, seeking or reading the metadata threw `ArgumentOutOfRangeException`.
-- A crafted MP4 whose sample offset was close to the largest 64-bit number passed the end-of-file check, so that reading it from a `StreamMediaSource` threw `ArgumentOutOfRangeException` instead of reporting a defect. It is now reported as a sample past the end of the file.
-- A movie fragment whose `tfhd`, `tfdt` or `trun` box was shorter than its version or flags call for was read with values taken from the box after it. The short box is now reported as a defect and skipped.
-- A damaged or crafted MP4 or MKV could use memory or time out of all proportion to its size: a sample, box or element of a forward-only stream was allocated at its stated size before any of it arrived; a track run or sample size box could declare hundreds of millions of samples that were then walked one by one; a movie fragment could hold any number of track fragments; bitmap subtitle pictures were bounded one by one but not together; Matroska tag elements and compressed ID3v2 frames were allocated at their stated sizes; a long stripped frame header was copied onto every frame. Each is now held to what the data can give. New limits, each reported as a defect or `MediaLimitExceededException`: a movie fragment has at most 1024 track fragments, a stripped Matroska frame header at most 4096 bytes, and the pictures a bitmap subtitle decoder produces total at most `MaxAllocationBytes` plus 4096 bytes for each byte it was given.
-- Times and durations no recording has (beyond about 136 years) threw `OverflowException` from `MediaFile.Duration` and other places. They are now reported and ignored or limited.
 - Reading captions, WebVTT or TTML subtitles or telemetry could throw `ArithmeticException` when two timescales did not divide, with sound files too.
-- A `RangedMediaSource` of unknown length no longer passes offsets of 2^60 and more, which only a damaged file asks for, to the caller's delegate.
+- A `RangedMediaSource` of unknown length no longer passes implausibly large offsets (2^60 and more) to the caller's delegate.
+
+### Changed
+
+- New limits, each reported as a defect or `MediaLimitExceededException`: a movie fragment has at most 1024 track fragments; a stripped Matroska frame header of more than 4096 bytes is not restored; the pictures a bitmap subtitle decoder produces total at most `MaxAllocationBytes` plus 4096 bytes for each byte it was given.
 
 ## [1.0.2] - 2026-11-03
 
