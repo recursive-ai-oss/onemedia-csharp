@@ -124,6 +124,11 @@ public sealed class MediaTrackPacketSource : global::OneAudio.IPacketSource
     private readonly int _discardRate; // output rate DiscardPadding is converted at; 0 when the codec's rate is not known here
     private long _opusEnd = -1;
     private long _opusGranule;
+    // The packet a seek read ahead to learn where it begins; the next TryReadPacket returns it.
+    private byte[] _heldData = [];
+    private int _heldLength;
+    private PacketInfo _heldInfo;
+    private bool _held;
     private bool _disposed;
 
     private MediaTrackPacketSource(IDemuxer demuxer, MediaTrack track, bool ownsDemuxer, global::OneAudio.CodecId codec, byte[][] headers, ReadOnlyMemory<byte> config, int rate, int channels, int priming, long length)
@@ -457,19 +462,13 @@ public sealed class MediaTrackPacketSource : global::OneAudio.IPacketSource
             return true;
         }
 
-        while (_demuxer.TryReadPacket(out PacketView view))
+        if (NextPacket(out PacketInfo info, out ReadOnlySpan<byte> data))
         {
-            PacketInfo info = view.Info;
-            if (info.TrackIndex != _track.Index)
-            {
-                continue;
-            }
-
-            MediaTime stamp = info.Dts.IsKnown ? info.Dts : info.Pts;
+            MediaTime stamp = StampOf(info);
             long ts = stamp.IsKnown ? stamp.Rescale(_timeScale, MediaRounding.NearestAwayFromZero).Ticks : 0;
             long dur = info.Duration.IsKnown ? info.Duration.Rescale(_timeScale, MediaRounding.NearestAwayFromZero).Ticks : 0;
-            long end = EndFrameOf(info, view.Data);
-            ReadOnlySpan<byte> payload = view.Data;
+            long end = EndFrameOf(info, data);
+            ReadOnlySpan<byte> payload = data;
             if (_adtsFramed && payload.Length > 7 && AdtsHeader.TryParse(payload, out AdtsHeader adts) && adts.HeaderSize < payload.Length)
             {
                 // ADTS-framed containers (raw ADTS and AAC in MPEG-TS/PS) deliver frames as stored; the decoder is configured by the
@@ -483,6 +482,55 @@ public sealed class MediaTrackPacketSource : global::OneAudio.IPacketSource
 
         packet = default;
         return false;
+    }
+
+    private static MediaTime StampOf(PacketInfo info) => info.Dts.IsKnown ? info.Dts : info.Pts;
+
+    // The next packet of the track: the one a seek read ahead, else the demuxer's next.
+    private bool NextPacket(out PacketInfo info, out ReadOnlySpan<byte> data)
+    {
+        if (_held)
+        {
+            _held = false;
+            info = _heldInfo;
+            data = _heldData.AsSpan(0, _heldLength);
+            return true;
+        }
+
+        while (_demuxer.TryReadPacket(out PacketView view))
+        {
+            if (view.Info.TrackIndex == _track.Index)
+            {
+                info = view.Info;
+                data = view.Data;
+                return true;
+            }
+        }
+
+        info = default;
+        data = default;
+        return false;
+    }
+
+    // Reads the next packet of the track and keeps a copy of it.
+    private bool Hold()
+    {
+        _held = false;
+        if (!NextPacket(out PacketInfo info, out ReadOnlySpan<byte> data))
+        {
+            return false;
+        }
+
+        if (_heldData.Length < data.Length)
+        {
+            _heldData = new byte[data.Length];
+        }
+
+        data.CopyTo(_heldData);
+        _heldLength = data.Length;
+        _heldInfo = info;
+        _held = true;
+        return true;
     }
 
     // Matroska DiscardPadding (RFC 9559 section 5.1.3.5.7) is the nanoseconds of decoded audio to drop from the end of the block, on any block of
@@ -549,20 +597,53 @@ public sealed class MediaTrackPacketSource : global::OneAudio.IPacketSource
             throw new NotSupportedException("The container cannot seek.");
         }
 
-        int rate = _rate > 0 ? _rate : 48000;
+        // Positions are in the decoder's output frames. Opus always decodes at 48 kHz; Vorbis and FLAC leave SampleRate to their headers.
+        int rate = _discardRate > 0 ? _discardRate : 48000;
         _nextHeader = _headers.Length;
-        _opusGranule = -1; // the running position is lost; the end limit is not applied after a seek
-        if (_length >= 0 && frame >= _length)
+        _opusGranule = -1;
+        _held = false;
+        if (_length >= 0)
         {
-            _demuxer.Seek(new MediaTime(long.MaxValue / 4, 1), SeekMode.PreviousKeyframe);
-            startFrame = _length;
-            return;
+            frame = Math.Min(frame, _length);
         }
 
-        long offset = _primingInTimestamps ? _priming : 0;
-        MediaTime target = new(frame + offset, rate);
-        MediaTime landed = _demuxer.Seek(target, SeekMode.PreviousKeyframe);
-        startFrame = landed.IsKnown ? landed.Rescale(rate, MediaRounding.Floor).Ticks - offset : _length;
+        // What a packet's time, in frames, exceeds its position by. Positions are counted after PrimingFrames. MP4 leaves the priming in
+        // its packet times; Matroska (CodecDelay) and Ogg (pre-skip) have taken it off, which for Opus is not ours to take.
+        TrackEditInfo edit = _track.Edit;
+        long offset = edit.PacketTimesIncludePriming
+            ? _priming - (edit.Priming.IsKnown ? edit.Priming.Rescale(rate, MediaRounding.NearestAwayFromZero).Ticks : 0)
+            : _primingInTimestamps ? _priming : 0;
+        long want = Math.Clamp(frame, long.MinValue / 4, long.MaxValue / 4) + offset;
+        long ask = want;
+        long step = rate / 2;
+        while (true)
+        {
+            MediaTime landed = _demuxer.Seek(new MediaTime(ask, rate), SeekMode.PreviousKeyframe);
+            MediaTime stamp = Hold() ? StampOf(_heldInfo) : MediaTime.Unknown;
+            if (!stamp.IsKnown)
+            {
+                // Nothing to read, or a packet without a time: the landing the container reports is all there is.
+                startFrame = landed.IsKnown && (_held || _length < 0) ? landed.Rescale(rate, MediaRounding.Floor).Ticks - offset : _length;
+                return;
+            }
+
+            long first = stamp.Rescale(rate, MediaRounding.NearestAwayFromZero).Ticks;
+            // A container may land where this track is already past the target (Matroska indexes the video track): step back.
+            if (first <= want || ask <= 0)
+            {
+                startFrame = first - offset;
+                if (_opusEnd >= 0)
+                {
+                    // The running position picks up from here, so that the end limit still applies.
+                    _opusGranule = Math.Max(0, first);
+                }
+
+                return;
+            }
+
+            ask = Math.Max(0, ask - step);
+            step *= 2;
+        }
     }
 
     /// <inheritdoc />

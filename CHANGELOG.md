@@ -10,6 +10,7 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ### Fixed
 
+- `MediaTrackPacketSource.SeekToFrame` reported the position the container landed on rather than where the first packet it returns begins: Matroska and WebM could be a cluster out and start after the target, Opus in Matroska was out by the pre-skip, and Vorbis and FLAC positions were computed at 48 kHz whatever the track's rate. After a seek, Opus in MP4 also lost the end trim its edit list states.
 - `StreamMediaSource` and `FileMediaSource` threw `ArgumentOutOfRangeException` or `IOException` for a read far past the end, which a crafted offset in a file could cause. Such a read now returns nothing, as with `MemoryMediaSource`, so the reader reports its usual defect.
 - A Matroska SeekPosition or CueClusterPosition near the largest 64-bit number wrapped around to a negative offset, and opening, seeking or reading the metadata threw `ArgumentOutOfRangeException`.
 - A crafted MP4 whose sample offset was close to the largest 64-bit number passed the end-of-file check, so that reading it from a `StreamMediaSource` threw `ArgumentOutOfRangeException` instead of reporting a defect. It is now reported as a sample past the end of the file.
