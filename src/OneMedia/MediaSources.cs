@@ -318,12 +318,14 @@ public sealed class StreamMediaSource : IMediaSource, IAsyncMediaSource
 /// <summary>
 /// A source whose bytes come from a caller-supplied ranged read: an HTTP range request, a cloud-storage read, a browser
 /// <c>Blob</c> slice. Every call to <see cref="ReadAsync"/> makes one call to the delegate (more only if the delegate returns
-/// short before the end), so range requests stay countable and the caller decides about caching.
+/// short before the end), so range requests stay countable and the caller decides about caching. When the length is unknown, offsets from
+/// 2^60 up, which only a damaged file asks for, read as past the end and do not reach the delegate.
 /// </summary>
 public sealed class RangedMediaSource : IAsyncMediaSource
 {
     private readonly Func<long, Memory<byte>, CancellationToken, ValueTask<int>> _readRange;
     private readonly Func<ValueTask>? _dispose;
+    private const long UnreachableOffset = 1L << 60;
 
     /// <summary>Creates a ranged source.</summary>
     /// <param name="length">Total length in bytes, or -1 if unknown.</param>
@@ -349,14 +351,16 @@ public sealed class RangedMediaSource : IAsyncMediaSource
     {
         ArgumentOutOfRangeException.ThrowIfNegative(offset);
         cancellationToken.ThrowIfCancellationRequested();
-        if (Length >= 0 && offset >= Length)
+        // With no length to go by, an offset no resource reaches (from a damaged file) is not passed on to the caller's delegate.
+        long end = Length >= 0 ? Length : UnreachableOffset;
+        if (offset >= end)
         {
             return 0;
         }
 
-        if (Length >= 0 && destination.Length > Length - offset)
+        if (destination.Length > end - offset)
         {
-            destination = destination[..(int)(Length - offset)];
+            destination = destination[..(int)(end - offset)];
         }
 
         int total = 0;

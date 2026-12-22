@@ -101,4 +101,19 @@ public class HostileTimeTests
         Assert.True(Exif.ExifBlock.TryParse(tiff, 0, MediaLimits.Default, new DefectLog(), out Exif.ExifBlock block));
         Assert.Single(block.ToEvidence().CaptureTime);
     }
+
+    [Fact]
+    public async Task RangedSourceOfUnknownLengthKeepsUnreachableOffsetsFromTheDelegate()
+    {
+        List<(long Offset, int Length)> asked = [];
+        await using RangedMediaSource source = new(-1, (offset, destination, _) =>
+        {
+            asked.Add((offset, destination.Length));
+            return ValueTask.FromResult(destination.Length);
+        });
+        Assert.Equal(0, await source.ReadAsync(long.MaxValue - 1, new byte[16]));
+        Assert.Equal(0, await source.ReadAsync(1L << 60, new byte[16]));
+        Assert.Equal(4, await source.ReadAsync((1L << 60) - 4, new byte[16]));
+        Assert.Equal([((1L << 60) - 4, 4)], asked);
+    }
 }
