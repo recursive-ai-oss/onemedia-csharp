@@ -4,7 +4,7 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ## [Unreleased]
 
-## [1.1.0] - YYYY-MM-DD
+## [1.1.0] - 2026-12-22
 
 Update if you read files you did not create: this release fixes ways a damaged file could make reading it take far more time or memory than its size warrants, or throw an exception other than a `MediaException`.
 
