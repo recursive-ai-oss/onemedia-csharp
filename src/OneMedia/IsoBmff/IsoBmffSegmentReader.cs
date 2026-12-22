@@ -332,8 +332,8 @@ internal sealed class IsoBmffSegmentReader(MediaLimits limits, DefectLog defects
             ReadOnlySpan<byte> box = ChildBox(moof[at..], offset + at, out uint type, out int header);
             if (type == BoxTypes.Traf)
             {
-                trafs++;
-                Limits.CheckElementCount(trafs, offset + at);
+                // Finding the next sample looks at every track fragment, so their number is held to that of tracks.
+                Limits.CheckTracks(++trafs, offset + at);
                 allBaseIsMoof &= ValidateTrackFragment(box[header..], offset + at + header);
             }
 

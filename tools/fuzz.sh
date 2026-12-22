@@ -43,6 +43,9 @@ seed() {
   mkdir -p "$corpus"
   if [ -d "$here/testdata/fuzz/$target" ]; then cp -n "$here/testdata/fuzz/$target"/* "$corpus/" 2>/dev/null || true; fi
   case "$target" in
+    segments) # The first byte picks the format (bit 0: Matroska rather than ISO BMFF), the second the split sizes; the rest is the stream.
+             for f in "$here"/testdata/segments/*.mp4; do { printf '\000\007'; cat "$f"; } > "$corpus/$(basename "$f").seed"; done
+             for f in "$here"/testdata/segments/*.webm; do { printf '\001\007'; cat "$f"; } > "$corpus/$(basename "$f").seed"; done ;;
     isobmff) # The first byte picks the path (bit 0: forward-only, bit 1: seeks); the rest is the file.
              for f in "$here"/testdata/isobmff/*.mp4 "$here"/testdata/isobmff/*.mov "$here"/testdata/isobmff/*.3gp "$here"/testdata/isobmff/family/*.mp4 "$here"/testdata/isobmff/family/*.m4a "$here"/testdata/isobmff/family/*.3gp; do
                [ -f "$f" ] || continue
