@@ -313,10 +313,9 @@ internal static class IsoBmffOpener
             if (h.Type == BoxTypes.Moov)
             {
                 int total = FragmentSizing.Check(h, limits);
-                byte[] bytes = new byte[total];
+                byte[] bytes = new byte[Math.Min(total, ForwardBoxes.FirstRead)];
                 int headerLen = HeaderBytes.Write(h, bytes);
-                int rest = total - headerLen;
-                if (!source.TryReadExactly(bytes.AsSpan(headerLen, rest), cancellationToken))
+                if (!ForwardBoxes.TryReadGrowing(source, ref bytes, headerLen, total, cancellationToken))
                 {
                     defects.Add(DefectKind.Truncated, DefectSeverity.Error, h.Offset, "The source ends inside the movie box.");
                     throw new MediaFormatException(new MediaDefect(DefectKind.Truncated, DefectSeverity.Error, h.Offset, "The source ends inside the movie box.", "isobmff.truncated"));
@@ -462,6 +461,34 @@ internal static class ForwardBoxes
 
         // The end of the data is unknown, so no overrun can be detected here; a short read shows up when the payload is read.
         return BoxReader.TryParse(buf[..have], start, long.MaxValue, true, defects, out header);
+    }
+
+    /// <summary>What is allocated for a box or sample of a forward-only source before any of its bytes have arrived, at most.</summary>
+    public const int FirstRead = 1 << 20;
+
+    /// <summary>
+    /// Reads <c>data[have..total]</c>, enlarging <paramref name="data"/> as the bytes arrive: the length of a forward-only source is unknown, so a
+    /// size it does not back must not decide how much is allocated.
+    /// </summary>
+    public static bool TryReadGrowing(IForwardMediaSource source, ref byte[] data, int have, int total, CancellationToken cancellationToken)
+    {
+        while (have < total)
+        {
+            if (have == data.Length)
+            {
+                Array.Resize(ref data, (int)Math.Min(total, data.Length * 2L));
+            }
+
+            int end = Math.Min(total, data.Length);
+            if (!source.TryReadExactly(data.AsSpan(have, end - have), cancellationToken))
+            {
+                return false;
+            }
+
+            have = end;
+        }
+
+        return true;
     }
 
     public static bool SkipPayload(IForwardMediaSource source, long count, CancellationToken cancellationToken) =>

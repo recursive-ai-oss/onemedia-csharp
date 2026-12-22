@@ -256,9 +256,16 @@ internal sealed class MatroskaReader
             return null;
         }
 
-        byte[] data = new byte[h.Size];
+        // With no length to check the size against (a forward-only source), the array grows past a first step only as bytes arrive.
+        byte[] data = new byte[length < 0 ? Math.Min(h.Size, InitialBlockBuffer) : h.Size];
         int n = await _in.ReadAsync(data, ct).ConfigureAwait(false);
-        if (n < data.Length)
+        while (n == data.Length && n < h.Size)
+        {
+            Array.Resize(ref data, (int)Math.Min(h.Size, data.Length * 2L));
+            n += await _in.ReadAsync(data.AsMemory(n), ct).ConfigureAwait(false);
+        }
+
+        if (n < h.Size)
         {
             _defects.Add(DefectKind.Truncated, DefectSeverity.Error, h.Offset, $"The data ends inside the {what} element.");
             return null;

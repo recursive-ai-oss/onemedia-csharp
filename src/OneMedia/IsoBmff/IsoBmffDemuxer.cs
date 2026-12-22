@@ -281,9 +281,16 @@ public sealed class IsoBmffDemuxer : IDemuxer, IMetadataProvider
         }
 
         int total = FragmentSizing.Check(h, _limits);
-        byte[] buffer = _engine.Fragment.RentBuffer(total);
+        byte[] first = new byte[total > ForwardBoxes.FirstRead ? ForwardBoxes.FirstRead : 0];
+        byte[] buffer = first.Length == 0 ? _engine.Fragment.RentBuffer(total) : first;
         int headerLen = HeaderBytes.Write(h, buffer);
-        if (!fwd.TryReadExactly(buffer.AsSpan(headerLen, total - headerLen), _cancellation))
+        bool read = ForwardBoxes.TryReadGrowing(fwd, ref buffer, headerLen, total, _cancellation);
+        if (read && first.Length > 0)
+        {
+            buffer.AsSpan(0, total).CopyTo(_engine.Fragment.RentBuffer(total));
+        }
+
+        if (!read)
         {
             Defects.Add(DefectKind.Truncated, DefectSeverity.Error, h.Offset, "The data ends inside a movie fragment header box.");
             return false;
@@ -342,9 +349,11 @@ public sealed class IsoBmffDemuxer : IDemuxer, IMetadataProvider
     private bool ReadPayload(in PacketInfo info)
     {
         int size = info.Size;
-        if (_buffer.Length < size)
+        // A forward-only source may end long before the sample does: there the buffer grows past a first step only as bytes arrive.
+        int needed = _source is null ? Math.Min(size, ForwardBoxes.FirstRead) : size;
+        if (_buffer.Length < needed)
         {
-            GrowBuffer(size);
+            GrowBuffer(needed);
         }
 
         long offset = info.SourceRange.Offset;
@@ -378,7 +387,13 @@ public sealed class IsoBmffDemuxer : IDemuxer, IMetadataProvider
             return false;
         }
 
-        if (fwd.TryReadExactly(_buffer.AsSpan(0, size), _cancellation))
+        if (size > _buffer.Length)
+        {
+            // Too large for the pooled buffer: from here on it is one of its own, which can be resized.
+            GrowBuffer(Math.Max(_buffer.Length + 1, ForwardBoxes.FirstRead));
+        }
+
+        if (ForwardBoxes.TryReadGrowing(fwd, ref _buffer, 0, size, _cancellation))
         {
             return true;
         }
