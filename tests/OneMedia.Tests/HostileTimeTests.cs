@@ -232,4 +232,86 @@ public class HostileTimeTests
         (_, List<DefectKind> defects) = ReadAll(Cat(init, moof, Box("mdat", new byte[16])));
         Assert.Contains(DefectKind.LimitReached, defects);
     }
+
+    [Fact]
+    public void TinySubtitlePicturesThatClaimAFullScreenEachStopAtTheBudget()
+    {
+        // A DVD subpicture unit of 30 bytes, no pixel data, for a 1920 x 1080 display area: start, area, pixel offsets, end.
+        byte[] spu =
+        [
+            0, 30, 0, 6, 0, 0,
+            0, 0, 0, 6,
+            0x05, 0x00, 0x07, 0x7F, 0x00, 0x04, 0x37,
+            0x06, 0, 4, 0, 4,
+            0x03, 0x01, 0x23,
+            0x04, 0xFF, 0xF0,
+            0x01,
+            0xFF,
+        ];
+        global::RecursiveAI.OneMedia.Captions.VobSubDecoder decoder = new();
+        long pictures = 0;
+        Assert.Throws<MediaLimitExceededException>(() =>
+        {
+            for (int i = 0; i < 1000; i++)
+            {
+                pictures += decoder.Decode(spu, new MediaTime(i, 1)).Count;
+            }
+        });
+        Assert.InRange(pictures, 1, 20);
+    }
+
+    [Fact]
+    public void CompressedId3FramesDoNotGetTheMemoryTheyOnlyClaim()
+    {
+        // ID3v2.4, 40 comment frames, each compressed, stating 8 MiB and holding two bytes of text.
+        using MemoryStream packed = new();
+        using (System.IO.Compression.ZLibStream z = new(packed, System.IO.Compression.CompressionMode.Compress, leaveOpen: true))
+        {
+            z.Write("\u0003a"u8);
+        }
+
+        static byte[] Syncsafe(int v) => [(byte)(v >> 21 & 127), (byte)(v >> 14 & 127), (byte)(v >> 7 & 127), (byte)(v & 127)];
+        byte[] data = packed.ToArray();
+        byte[] frame = Cat("TIT2"u8.ToArray(), Syncsafe(data.Length + 4), [0, 9], Syncsafe(8 << 20), data);
+        byte[] body = Cat([.. Enumerable.Repeat(frame, 40)]);
+        byte[] tag = Cat("ID3"u8.ToArray(), [4, 0, 0], Syncsafe(body.Length), body);
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        Assert.True(global::RecursiveAI.OneMedia.Tags.Id3.Id3Tag.TryRead(new MemoryMediaSource(tag), 0, out _, MediaLimits.Default, new DefectLog()));
+        Assert.True(GC.GetAllocatedBytesForCurrentThread() - before < 8 << 20);
+    }
+
+    [Fact]
+    public async Task MatroskaTagsThatClaimMoreThanTheFileAreNotAllocatedInFull()
+    {
+        // Tags claiming 200 MiB before the first Cluster.
+        byte[] file = Ebl.Cat(Ebl.Header(), [0x18, 0x53, 0x80, 0x67, 0xFF], Ebl.InfoElement(), Ebl.TracksElement(Ebl.Track(1, 2, "A_AAC")),
+            Ebl.ClusterElement(0, Ebl.Simple(1, 0, 0x80, Ebl.Fill(4, 1))), [0x12, 0x54, 0xC3, 0x67, 0x01, 0, 0, 0, 0x0C, 0x80, 0, 0], new byte[64]);
+        byte[] early = Ebl.Cat(Ebl.Header(), [0x18, 0x53, 0x80, 0x67, 0xFF], Ebl.InfoElement(), Ebl.TracksElement(Ebl.Track(1, 2, "A_AAC")),
+            [0x12, 0x54, 0xC3, 0x67, 0x01, 0, 0, 0, 0x0C, 0x80, 0, 0], new byte[64]);
+        foreach (byte[] one in new[] { file, early })
+        {
+            long before = GC.GetAllocatedBytesForCurrentThread();
+            try
+            {
+                await using MediaFile media = await MediaFile.OpenAsync(new MemoryMediaSource(one));
+                await media.ReadMetadataAsync();
+            }
+            catch (MediaException)
+            {
+            }
+
+            Assert.True(GC.GetAllocatedBytesForCurrentThread() - before < 8 << 20);
+        }
+    }
+
+    [Fact]
+    public void StrippedHeaderTooLongToBeOneIsNotPutBackOnEveryFrame()
+    {
+        byte[] encodings = Ebl.El(0x6D80, Ebl.El(0x6240, Ebl.El(0x5034, Ebl.U(0x4254, 3), Ebl.Bin(0x4255, new byte[5000]))));
+        byte[] file = Ebl.Cat(Ebl.Header(), Ebl.SegmentElement(Ebl.InfoElement(), Ebl.TracksElement(Ebl.Track(1, 2, "A_AAC", encodings)), Ebl.ClusterElement(0, Ebl.Simple(1, 0, 0x80, Ebl.Fill(4, 1)))));
+        using MediaFile media = Media.Open((ReadOnlyMemory<byte>)file);
+        Assert.True(media.Demuxer!.TryReadPacket(out PacketView packet));
+        Assert.Equal(4, packet.Data.Length);
+        Assert.Contains(media.Defects, d => d.Kind == DefectKind.Unsupported);
+    }
 }

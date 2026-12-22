@@ -46,7 +46,7 @@ All carry the byte offset of the box (or entry) they concern. Reading continues 
 
 Limits used: `MaxStructureDepth`, `MaxElementCount`, `MaxTracks`, `MaxSampleTableEntries`, `MaxAllocationBytes` (the movie box is only read whole
 for ranged and forward-only sources; each movie fragment box is read whole), `MaxPacketBytes`, `MaxTagBytes` (the gapless tag), `MaxDefects`.
-Every table's declared entry count is checked against the box size and the limit before anything is read.
+Every table's declared entry count is checked against the box size and the limit before anything is read. A count with nothing behind it (one sample size for all samples, or a track run with no per-sample fields) is held to the samples the file could contain, and a movie fragment to 1024 track fragments (`isobmff.sample-count`, `isobmff.trun-count`, `isobmff.traf-count`).
 
 ## Time
 

@@ -28,6 +28,7 @@ public sealed class PgsDecoder
     private bool _paletteOnly;
     private List<Placement> _placements = [];
     private long _usedBytes;
+    private ImageBudget _budget;
 
     /// <summary>Creates a decoder.</summary>
     /// <param name="options">Matrix, limits and default language; null for the defaults.</param>
@@ -54,6 +55,7 @@ public sealed class PgsDecoder
     public IReadOnlyList<SubtitleCue> Feed(ReadOnlySpan<byte> data, MediaTime time, MediaTime duration, long offset = 0)
     {
         _ready.Clear();
+        _budget.Given(data.Length);
         int p = 0;
         while (p + 3 <= data.Length)
         {
@@ -86,6 +88,7 @@ public sealed class PgsDecoder
     /// <exception cref="MediaLimitExceededException">A picture would exceed <see cref="MediaLimits.MaxAllocationBytes"/>.</exception>
     public IReadOnlyList<SubtitleCue> FeedSup(ReadOnlySpan<byte> sup)
     {
+        _budget.Given(sup.Length);
         var all = new List<SubtitleCue>();
         int p = 0;
         while (p + 13 <= sup.Length)
@@ -338,6 +341,7 @@ public sealed class PgsDecoder
     private void Finish(PgsObject obj, long offset)
     {
         int w = obj.Width, h = obj.Height;
+        _budget.Take((long)w * h, _limits, offset);
         byte[] pixels = new byte[w * h];
         _usedBytes += pixels.LongLength;
         ReadOnlySpan<byte> d = System.Runtime.InteropServices.CollectionsMarshal.AsSpan(obj.Rle);
@@ -465,6 +469,7 @@ public sealed class PgsDecoder
 
             BitmapSupport.CheckImage(_limits, cw, ch, bytes, offset);
             bytes += 4L * cw * ch;
+            _budget.Take(4L * cw * ch, _limits, offset);
             byte[] rgba = new byte[4 * cw * ch];
             if (pal is not null)
             {

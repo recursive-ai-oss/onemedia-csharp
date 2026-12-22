@@ -110,10 +110,18 @@ internal static class MatroskaMetadataReader
                 continue;
             }
 
-            byte[] data = new byte[r.Length];
+            // An element's stated size may run past the file: what is allocated follows what the source can give.
+            long sourceLength = source.Length;
+            long wantedBytes = sourceLength >= 0 ? Math.Min(r.Length, Math.Max(0, sourceLength - r.Offset)) : r.Length;
+            byte[] data = new byte[sourceLength >= 0 ? wantedBytes : Math.Min(wantedBytes, 1 << 20)];
             int got = 0;
-            while (got < data.Length)
+            while (got < wantedBytes)
             {
+                if (got == data.Length)
+                {
+                    Array.Resize(ref data, (int)Math.Min(wantedBytes, data.Length * 2L));
+                }
+
                 int n = await source.ReadAsync(r.Offset + got, data.AsMemory(got), ct).ConfigureAwait(false);
                 if (n <= 0)
                 {

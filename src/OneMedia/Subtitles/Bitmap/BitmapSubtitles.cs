@@ -118,6 +118,28 @@ public sealed record BitmapSubtitleOptions
     public int? Stream { get; init; }
 }
 
+// A picture's size is a number in the stream, and a few bytes can show a large one again and again. Each image is bounded by the
+// allocation limit; this bounds all the pixels a decoder produces by what it was given: the allocation limit, plus a ratio far above what
+// run-length coded subtitles reach.
+internal struct ImageBudget
+{
+    private const int BytesPerInputByte = 4096;
+    private long _input;
+    private long _produced;
+
+    public void Given(int bytes) => _input += bytes;
+
+    public void Take(long bytes, MediaLimits limits, long offset)
+    {
+        _produced += bytes;
+        long allowed = limits.MaxAllocationBytes > long.MaxValue / 2 ? long.MaxValue : limits.MaxAllocationBytes + (_input * BytesPerInputByte);
+        if (_produced > allowed)
+        {
+            throw new MediaLimitExceededException(nameof(MediaLimits.MaxAllocationBytes), allowed, _produced, offset);
+        }
+    }
+}
+
 // Shared helpers: limit checks before allocation, YCbCr to RGB, and the 90 kHz clock.
 internal static class BitmapSupport
 {

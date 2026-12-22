@@ -117,6 +117,8 @@ internal ref struct EbmlChildren
 /// <summary>Parsers for the Matroska elements the reader needs in memory. They are tolerant: damage becomes a defect, not an exception.</summary>
 internal static class MatroskaParser
 {
+    private const int MaxStrippedHeader = 4096;
+
     public static readonly Encoding Utf8 = new UTF8Encoding(false, false);
 
     /// <summary>
@@ -387,7 +389,12 @@ internal static class MatroskaParser
             }
 
             frameEncodings++;
-            if (e.Type == 0 && e.CompressionAlgorithm == 3 && frameEncodings == 1)
+            if (e.Type == 0 && e.CompressionAlgorithm == 3 && frameEncodings == 1 && e.CompressionSettings.Length > MaxStrippedHeader)
+            {
+                // The bytes are copied in front of every frame: real ones are a few bytes, and a long one makes a small file cost hours.
+                unsupported = true;
+            }
+            else if (e.Type == 0 && e.CompressionAlgorithm == 3 && frameEncodings == 1)
             {
                 prefix = e.CompressionSettings.ToArray();
             }
@@ -410,7 +417,7 @@ internal static class MatroskaParser
 
         if (unsupported)
         {
-            defects.Add(DefectKind.Unsupported, DefectSeverity.Warning, offset, $"Track {number} uses a frame compression this reader does not undo (bzlib, lzo1x or stacked encodings); its frames are delivered as stored.");
+            defects.Add(DefectKind.Unsupported, DefectSeverity.Warning, offset, $"Track {number} uses a frame compression this reader does not undo (bzlib, lzo1x, stacked encodings or a stripped header of over 4096 bytes); its frames are delivered as stored.");
         }
 
         return new MatroskaTrackEntry

@@ -294,9 +294,10 @@ internal sealed class TagIo(IMediaSource source, MediaLimits limits, DefectLog d
             return [];
         }
 
-        byte[] bytes = new byte[range.Length];
+        long length = Source.Length;
+        byte[] bytes = new byte[length >= 0 ? Math.Min(range.Length, Math.Max(0, length - range.Offset)) : range.Length];
         int n = Source.Read(range.Offset, bytes);
-        if (n < bytes.Length)
+        if (n < range.Length)
         {
             Defects.Add(DefectKind.Truncated, DefectSeverity.Error, range.Offset + n, "The source ends inside a tag value.", "tags.short-read");
             Array.Resize(ref bytes, n);
