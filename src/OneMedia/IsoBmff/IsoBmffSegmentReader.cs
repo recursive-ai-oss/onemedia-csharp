@@ -267,7 +267,7 @@ internal sealed class IsoBmffSegmentReader(MediaLimits limits, DefectLog defects
         CheckParsed();
         _engine = engine;
         Tracks = engine.Tracks;
-        Duration = movie.FragmentDuration > 0 && movie.Header.Timescale > 0 ? new MediaTime(movie.FragmentDuration, movie.Header.Timescale) : MediaTime.Unknown;
+        Duration = movie.FragmentDuration > 0 && movie.Header.Timescale > 0 && TimeBounds.Allows(movie.FragmentDuration, movie.Header.Timescale) ? new MediaTime(movie.FragmentDuration, movie.Header.Timescale) : MediaTime.Unknown;
         _sawFileType = _sawFragment = false;
         Consume(bytes.Length);
     }

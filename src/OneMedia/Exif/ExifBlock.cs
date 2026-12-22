@@ -406,8 +406,12 @@ public sealed class ExifBlock
         if (Find("ExifIFD", subSecTag)?.AsText() is { Length: > 0 } sub && sub.Length <= 7 && IsDigits(sub))
         {
             long ticks = long.Parse(sub.PadRight(7, '0'), CultureInfo.InvariantCulture);
-            dt = dt with { Value = dt.Value.AddTicks(ticks) };
-            raw += "." + sub;
+            // The date and time may already carry a fraction, and the last second of year 9999 has no room for a second one.
+            if (dt.Value.Ticks <= DateTime.MaxValue.Ticks - ticks)
+            {
+                dt = dt with { Value = dt.Value.AddTicks(ticks) };
+                raw += "." + sub;
+            }
         }
 
         string how = "Exif date and time, local time of the camera";

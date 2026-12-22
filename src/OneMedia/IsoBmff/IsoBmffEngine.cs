@@ -83,6 +83,12 @@ internal sealed class IsoBmffEngine
 
         Tracks = infos;
         Duration = ComputeDuration(movie, infos, sidxDuration);
+        if (Duration.IsKnown && !TimeBounds.Allows(Duration.Ticks, Duration.Timescale))
+        {
+            Duration = MediaTime.Unknown;
+            _defects.Add(DefectKind.InvalidValue, DefectSeverity.Warning, 0, "The stated duration is out of range and is ignored.", "isobmff.time-range");
+        }
+
         FindFragmentStarts();
         ResetFragmentTimes();
     }
@@ -225,6 +231,8 @@ internal sealed class IsoBmffEngine
 
     public MovieFragment Fragment { get; } = new();
 
+    private bool _reportedTimeRange;
+
     public bool IsFragmented => _fragmentedFileAllowed;
 
     /// <summary>Description index (1-based) of the sample last returned, for files with several sample descriptions per track.</summary>
@@ -282,6 +290,11 @@ internal sealed class IsoBmffEngine
         if (!duration.IsKnown && t.Media.Duration == 0 && !movie.IsFragmented)
         {
             duration = MediaTime.Zero;
+        }
+
+        if (duration.IsKnown && !TimeBounds.Allows(duration.Ticks, timescale))
+        {
+            duration = MediaTime.Unknown;
         }
 
         TrackEditInfo edit = BuildEditInfo(t, movie, timescale, kind, codec, entry, duration, ref gaplessUsed, out editStart);
@@ -528,13 +541,14 @@ internal sealed class IsoBmffEngine
         EditListEntry lastNonEmpty = default;
         foreach (EditListEntry e in t.Edits)
         {
-            long dur = e.SegmentDuration > long.MaxValue ? long.MaxValue : (long)e.SegmentDuration;
-            segments.Add(new EditSegment(e.IsEmpty ? MediaTime.Unknown : new MediaTime(e.MediaTime, timescale), new MediaTime(dur, movieScale)));
+            long dur = TimeBounds.Clamp(e.SegmentDuration > long.MaxValue ? long.MaxValue : (long)e.SegmentDuration, movieScale);
+            long mediaTime = TimeBounds.Clamp(e.MediaTime, timescale);
+            segments.Add(new EditSegment(e.IsEmpty ? MediaTime.Unknown : new MediaTime(mediaTime, timescale), new MediaTime(dur, movieScale)));
             if (e.IsEmpty)
             {
                 if (leading)
                 {
-                    startTicks = long.MaxValue - startTicks < dur ? long.MaxValue : startTicks + dur;
+                    startTicks = TimeBounds.Limit(movieScale) - startTicks < dur ? TimeBounds.Limit(movieScale) : startTicks + dur;
                 }
 
                 continue;
@@ -546,8 +560,8 @@ internal sealed class IsoBmffEngine
             if (!havePriming)
             {
                 havePriming = true;
-                priming = new MediaTime(Math.Max(0, e.MediaTime), timescale);
-                editStartTicks = Math.Max(0, e.MediaTime);
+                priming = new MediaTime(Math.Max(0, mediaTime), timescale);
+                editStartTicks = Math.Max(0, mediaTime);
             }
         }
 
@@ -555,10 +569,10 @@ internal sealed class IsoBmffEngine
         {
             // The edit covers [media_time, media_time + segment) of the media; what lies past it is padding to drop.
             long segment = Rescaled(new MediaTime((long)Math.Min(lastNonEmpty.SegmentDuration, long.MaxValue / 2), movieScale), timescale);
-            long padTicks = mediaDuration.Ticks - lastNonEmpty.MediaTime - segment;
+            long padTicks = mediaDuration.Ticks - TimeBounds.Clamp(lastNonEmpty.MediaTime, timescale) - TimeBounds.Clamp(segment, timescale);
             if (padTicks > 0 && segment >= 0)
             {
-                endPadding = new MediaTime(padTicks, timescale);
+                endPadding = new MediaTime(TimeBounds.Clamp(padTicks, timescale), timescale);
             }
         }
 
@@ -569,8 +583,8 @@ internal sealed class IsoBmffEngine
             if (rate > 0 && (delay + padding + frames) > 0)
             {
                 gaplessUsed = true;
-                priming = new MediaTime(Rescaled(new MediaTime(delay, rate), timescale), timescale);
-                endPadding = new MediaTime(Rescaled(new MediaTime(padding, rate), timescale), timescale);
+                priming = new MediaTime(TimeBounds.Clamp(Rescaled(new MediaTime(delay, rate), timescale), timescale), timescale);
+                endPadding = new MediaTime(TimeBounds.Clamp(Rescaled(new MediaTime(padding, rate), timescale), timescale), timescale);
             }
         }
 
@@ -747,6 +761,19 @@ internal sealed class IsoBmffEngine
         {
             // The first edit starts later in the media than this sample ends (encoder priming): it is decoded but not presented.
             flags |= PacketAttributes.Discard;
+        }
+
+        if (!TimeBounds.Allows(pts, timescale) || !TimeBounds.Allows(dts, timescale) || !TimeBounds.Allows(duration, timescale))
+        {
+            if (!_reportedTimeRange)
+            {
+                _reportedTimeRange = true;
+                _defects.Add(DefectKind.InvalidValue, DefectSeverity.Warning, offset, "A sample time is out of range and is limited.", "isobmff.time-range");
+            }
+
+            pts = TimeBounds.Clamp(pts, timescale);
+            dts = TimeBounds.Clamp(dts, timescale);
+            duration = TimeBounds.Clamp(duration, timescale);
         }
 
         info = new PacketInfo(s.Info.Index, new MediaTime(pts, timescale), new MediaTime(dts, timescale), new MediaTime(duration, timescale), flags, new ByteRange(offset, size), size);

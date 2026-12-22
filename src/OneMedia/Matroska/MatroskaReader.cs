@@ -70,6 +70,7 @@ internal sealed class MatroskaReader
     private long _bPtsTicks;
     private long _bDurationTicks = -1;
     private long _bDiscardPaddingNs;
+    private bool _reportedTimeRange;
     private bool _bKey;
     private bool _bInvisible;
     private bool _bDisposable;
@@ -1365,7 +1366,7 @@ internal sealed class MatroskaReader
         MediaTime discard = default;
         if ((_bDiscardPaddingNs > 0 && i == count - 1) || (_bDiscardPaddingNs < 0 && i == 0))
         {
-            discard = new MediaTime(_bDiscardPaddingNs, MatroskaClock.NanosecondsPerSecond);
+            discard = new MediaTime(TimeBounds.Clamp(_bDiscardPaddingNs, MatroskaClock.NanosecondsPerSecond), MatroskaClock.NanosecondsPerSecond);
         }
 
         MediaTime pts = new(ptsTicks, Clock.Timescale);
@@ -1403,6 +1404,19 @@ internal sealed class MatroskaReader
         }
 
         _currentLength = size;
+        long limit = TimeBounds.Limit(Clock.Timescale);
+        if (ptsTicks < -limit || ptsTicks > limit || durationTicks > limit)
+        {
+            if (!_reportedTimeRange)
+            {
+                _reportedTimeRange = true;
+                _defects.Add(DefectKind.InvalidValue, DefectSeverity.Warning, range.Offset, "A Block time is out of range and is limited.", "matroska.time-range");
+            }
+
+            pts = new MediaTime(TimeBounds.Clamp(ptsTicks, Clock.Timescale), Clock.Timescale);
+            durationTicks = Math.Min(durationTicks, limit);
+        }
+
         CurrentInfo = new PacketInfo(
             _bTrack,
             pts,
@@ -1482,7 +1496,8 @@ internal sealed class MatroskaReader
             await LoadSeekPointsAsync(ct).ConfigureAwait(false);
         }
 
-        long ticks = target.ToTicks(Clock.Timescale, mode == SeekMode.PreviousKeyframe ? MediaRounding.Floor : MediaRounding.Ceiling);
+        // A target too far to count in the file's ticks is past the end (or before the start).
+        long ticks = target.TryRescale(Clock.Timescale, mode == SeekMode.PreviousKeyframe ? MediaRounding.Floor : MediaRounding.Ceiling, out MediaTime scaled) ? scaled.Ticks : target.Ticks < 0 ? 0 : long.MaxValue;
         long units = ticks / Clock.TicksPerUnit;
         if (ticks % Clock.TicksPerUnit < 0)
         {

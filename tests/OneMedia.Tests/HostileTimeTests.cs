@@ -1,0 +1,104 @@
+using RecursiveAI.OneMedia.Matroska;
+using static RecursiveAI.OneMedia.Tests.IsoBmffSupport.Mp4Builder;
+
+namespace RecursiveAI.OneMedia.Tests;
+
+// Times and durations no real file has, at the edge of 64 bits: nothing but a MediaException may come out.
+public class HostileTimeTests
+{
+    private static byte[] Mp4(ulong movieDuration = 1, ulong mediaDuration = 1, ulong? editDuration = null, long editMediaTime = 0)
+    {
+        byte[] ftyp = Box("ftyp", "isom"u8.ToArray(), U32(0));
+        byte[] mvhd = Full("mvhd", 1, 0, U64(0), U64(0), U32(1), U64(movieDuration), new byte[80]);
+        byte[] tkhd = Full("tkhd", 0, 3, U32(0, 0, 1, 0, 1), new byte[60]);
+        byte[] edts = editDuration is { } d
+            ? Box("edts", Full("elst", 1, 0, U32(2), U64(d), U64(unchecked((ulong)editMediaTime)), U32(0x10000), U64(d), U64(unchecked((ulong)editMediaTime)), U32(0x10000)))
+            : [];
+        byte[] mdhd = Full("mdhd", 1, 0, U64(0), U64(0), U32(1), U64(mediaDuration), U32(0));
+        byte[] hdlr = Full("hdlr", 0, 0, U32(0), "soun"u8.ToArray(), new byte[13]);
+        byte[] entry = Box("mp4a", new byte[6], U16(1), new byte[8], U16(2), U16(16), U32(0), U32(44100u << 16));
+        byte[] Stbl(uint offset) => Box("stbl",
+            Full("stsd", 0, 0, U32(1), entry),
+            Full("stts", 0, 0, U32(1, 1, 1)),
+            Full("stsc", 0, 0, U32(1, 1, 1, 1)),
+            Full("stsz", 0, 0, U32(4, 1)),
+            Full("stco", 0, 0, U32(1, offset)));
+        byte[] Moov(uint offset) => Box("moov", mvhd, Box("trak", tkhd, edts, Box("mdia", mdhd, hdlr, Box("minf", Stbl(offset)))));
+        uint data = (uint)(ftyp.Length + Moov(0).Length + 8);
+        return Cat(ftyp, Moov(data), Box("mdat", [1, 2, 3, 4]));
+    }
+
+    private static byte[] Mkv(double duration, ulong scale = 1_000_000_000) =>
+        Ebl.Cat(Ebl.Header(), Ebl.SegmentElement(Ebl.InfoElement(scale, duration), Ebl.TracksElement(Ebl.Track(1, 2, "A_AAC")), Ebl.ClusterElement(0, Ebl.Simple(1, 0, 0x80, Ebl.Fill(4, 1)))));
+
+    // Everything a caller does with the times of an open file.
+    private static void UseTimes(byte[] file)
+    {
+        using MediaFile media = Media.Open((ReadOnlyMemory<byte>)file);
+        _ = media.Duration;
+        _ = media.TracksDuration;
+        _ = media.ExactDuration;
+        _ = media.Facts;
+        _ = media.CanPlay(RecursiveAI.OneMedia.Playback.BrowserProfiles.Chrome);
+        IDemuxer demuxer = media.Demuxer!;
+        while (demuxer.TryReadPacket(out _))
+        {
+        }
+
+        foreach (MediaTime target in new[] { demuxer.Duration, new MediaTime(3600, 1), MediaTime.Zero })
+        {
+            if (target.IsKnown)
+            {
+                demuxer.Seek(target);
+                demuxer.Seek(target, SeekMode.NextKeyframe);
+                demuxer.TryReadPacket(out _);
+            }
+        }
+    }
+
+    [Theory]
+    [InlineData(1UL << 62, 1UL, null)]
+    [InlineData((ulong)long.MaxValue - 1, 1UL, null)]
+    [InlineData(1UL, 1UL << 62, null)]
+    [InlineData(1UL, 1UL, 1UL << 62)]
+    [InlineData(1UL, 1UL, ulong.MaxValue)]
+    [InlineData(0UL, 1UL << 62, 1UL << 62)]
+    public void HugeMp4Durations(ulong movie, ulong media, ulong? edit) => UseTimes(Mp4(movie, media, edit));
+
+    [Theory]
+    [InlineData(long.MaxValue)]
+    [InlineData(long.MinValue)]
+    [InlineData(1L << 62)]
+    public void HugeMp4EditMediaTime(long mediaTime) => UseTimes(Mp4(editDuration: 5, editMediaTime: mediaTime));
+
+    [Theory]
+    [InlineData(1e300)]
+    [InlineData(double.PositiveInfinity)]
+    [InlineData(double.NaN)]
+    [InlineData(-1e300)]
+    [InlineData(1e15)]
+    public void HugeMatroskaDuration(double duration)
+    {
+        UseTimes(Mkv(duration));
+        UseTimes(Mkv(duration, 1));
+    }
+
+    [Fact]
+    public void ExifFractionAtTheEndOfTheCalendar()
+    {
+        // IFD0 points at the Exif IFD, which has DateTimeOriginal with a fraction and SubSecTimeOriginal with another.
+        byte[] date = "9999:12:31 23:59:59.9999999\0"u8.ToArray();
+        byte[] U16le(int v) => [(byte)v, (byte)(v >> 8)];
+        byte[] U32le(int v) => [.. U16le(v), .. U16le(v >> 16)];
+        byte[] tiff =
+        [
+            .. "II"u8, .. U16le(42), .. U32le(8),
+            .. U16le(1), .. U16le(0x8769), .. U16le(4), .. U32le(1), .. U32le(26), .. U32le(0),
+            .. U16le(2), .. U16le(0x9003), .. U16le(2), .. U32le(date.Length), .. U32le(56),
+            .. U16le(0x9291), .. U16le(2), .. U32le(4), .. "999\0"u8, .. U32le(0),
+            .. date,
+        ];
+        Assert.True(Exif.ExifBlock.TryParse(tiff, 0, MediaLimits.Default, new DefectLog(), out Exif.ExifBlock block));
+        Assert.Single(block.ToEvidence().CaptureTime);
+    }
+}

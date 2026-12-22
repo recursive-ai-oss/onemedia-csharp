@@ -481,6 +481,11 @@ public sealed class MediaFile : IDisposable, IAsyncDisposable
                 }
 
                 total = total.Add(e.Duration, MediaRounding.NearestAwayFromZero);
+                if (!TimeBounds.Allows(total.Ticks, total.Timescale))
+                {
+                    // Edits that add up to more than any recording: the list says nothing useful about the length.
+                    return t.Duration;
+                }
             }
 
             if (total.Ticks > 0)

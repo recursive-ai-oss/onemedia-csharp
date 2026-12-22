@@ -359,6 +359,12 @@ public sealed class DefaultFactResolver : IFactResolver
             }
 
             long offsetTicks = g.Time.IsKnown ? g.Time.ToTicks(10_000_000, MediaRounding.NearestAwayFromZero) : 0;
+            if (offsetTicks > utc.Ticks || utc.Ticks - offsetTicks > DateTime.MaxValue.Ticks)
+            {
+                // A fix placed so far along the timeline that no start date exists for it.
+                continue;
+            }
+
             DateTime start = DateTime.SpecifyKind(utc, DateTimeKind.Utc).AddTicks(-offsetTicks);
             candidate = new FactCandidate<MediaDateTime>(new MediaDateTime(start, null, TimeZoneCertainty.Utc), $"telemetry:{stream.Format}:{stream.Name}",
                 utc.ToString("O", CultureInfo.InvariantCulture), g.Time.IsKnown && offsetTicks != 0 ? "UTC time of the first valid fix, moved back by its position on the media timeline" : "UTC time of the first valid fix at the start of the media",

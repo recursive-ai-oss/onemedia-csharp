@@ -160,6 +160,18 @@ internal static class MatroskaParser
         return fallback;
     }
 
+    private static long Nanoseconds(ReadOnlySpan<byte> payload, DefectLog defects, long offset)
+    {
+        long v = Unsigned(payload, 0, defects, offset);
+        if (v <= TimeBounds.MaxNanoseconds)
+        {
+            return v;
+        }
+
+        defects.Add(DefectKind.InvalidValue, DefectSeverity.Warning, offset, "A duration or delay is out of range and is ignored.", "matroska.time-range");
+        return 0;
+    }
+
     // UIDs are random 64-bit numbers (RFC 9559 §5.1.4.1.2): values above 2^63 are normal and are kept bit for bit.
     private static long UidBits(ReadOnlySpan<byte> payload) => Ebml.TryReadUnsigned(payload, out ulong v) ? unchecked((long)v) : 0;
 
@@ -277,7 +289,7 @@ internal static class MatroskaParser
         return new MatroskaInfo
         {
             TimestampScale = scale,
-            Duration = hasDuration ? clock.Time(durationUnits) : MediaTime.Unknown,
+            Duration = hasDuration && TimeBounds.Allows(clock.ToTicks(durationUnits), clock.Timescale) ? clock.Time(durationUnits) : MediaTime.Unknown,
             DateUtc = date,
             Title = title,
             MuxingApp = muxing,
@@ -331,7 +343,7 @@ internal static class MatroskaParser
                 case MatroskaIds.FlagOriginal: original = Unsigned(c.Payload, 0, defects, c.Offset) != 0; break;
                 case MatroskaIds.FlagCommentary: commentary = Unsigned(c.Payload, 0, defects, c.Offset) != 0; break;
                 case MatroskaIds.FlagLacing: lacing = Unsigned(c.Payload, 1, defects, c.Offset) != 0; break;
-                case MatroskaIds.DefaultDuration: defaultDuration = Unsigned(c.Payload, 0, defects, c.Offset); break;
+                case MatroskaIds.DefaultDuration: defaultDuration = Nanoseconds(c.Payload, defects, c.Offset); break;
                 case MatroskaIds.CodecIdElement: codecId = ReadString(c.Payload); break;
                 case MatroskaIds.CodecPrivate:
                     limits.CheckAllocation(c.Payload.Length, c.Offset);
@@ -341,8 +353,8 @@ internal static class MatroskaParser
                 case MatroskaIds.Name: name = ReadString(c.Payload); break;
                 case MatroskaIds.Language: language = ReadString(c.Payload); break;
                 case MatroskaIds.LanguageBcp47: bcp47 = ReadString(c.Payload); break;
-                case MatroskaIds.CodecDelay: delay = Unsigned(c.Payload, 0, defects, c.Offset); break;
-                case MatroskaIds.SeekPreRoll: preRoll = Unsigned(c.Payload, 0, defects, c.Offset); break;
+                case MatroskaIds.CodecDelay: delay = Nanoseconds(c.Payload, defects, c.Offset); break;
+                case MatroskaIds.SeekPreRoll: preRoll = Nanoseconds(c.Payload, defects, c.Offset); break;
                 case MatroskaIds.Video: video = ParseVideo(c.Payload, c.PayloadOffset, defects); break;
                 case MatroskaIds.Audio: audio = ParseAudio(c.Payload, c.PayloadOffset, defects); break;
                 case MatroskaIds.ContentEncodings: ParseContentEncodings(c.Payload, c.PayloadOffset, defects, limits, encodings); break;
