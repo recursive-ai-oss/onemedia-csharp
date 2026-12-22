@@ -153,6 +153,19 @@ public static class Ebml
         return true;
     }
 
+    // RFC 8794 §7.3: a float of 4 or 8 bytes, or empty for zero.
+    internal static bool TryReadFloat(ReadOnlySpan<byte> payload, out double value)
+    {
+        value = payload.Length switch
+        {
+            0 => 0,
+            4 => System.Buffers.Binary.BinaryPrimitives.ReadSingleBigEndian(payload),
+            8 => System.Buffers.Binary.BinaryPrimitives.ReadDoubleBigEndian(payload),
+            _ => double.NaN,
+        };
+        return double.IsFinite(value);
+    }
+
     /// <summary>
     /// Reads a float payload (RFC 8794 §7.3, 4 or 8 bytes, or empty for zero) and rounds it to the nearest integer, halves away from zero.
     /// Done with integer arithmetic so that media durations and sampling rates never pass through floating point.

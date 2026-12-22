@@ -29,6 +29,8 @@ internal abstract class SegmentReader(MediaLimits limits, DefectLog defects)
 
     public abstract ReadOnlySpan<byte> Data { get; }
 
+    public virtual ReadOnlySpan<byte> BlockAdditional => default;
+
     public abstract SegmentEvent Read();
 
     public virtual void Reset()
