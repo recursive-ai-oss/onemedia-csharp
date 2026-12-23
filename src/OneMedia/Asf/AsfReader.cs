@@ -25,7 +25,6 @@ internal sealed class AsfReader
     private byte[] _packetBuffer = [];
     private int _packetSize; // the largest packet the header states
 
-    // The buffer takes the stated packet size only as far as the file's bytes fill it.
     private long _heldAt; // the file offset of the first byte in the packet buffer
     private int _held;    // how many bytes from there on it holds
 
@@ -66,6 +65,7 @@ internal sealed class AsfReader
         return got;
     }
 
+    // The buffer takes the stated packet size only as far as the file's bytes fill it.
     private ValueTask<int> ReadPacketBytesAsync(long offset, int want, CancellationToken ct) =>
         _packetBuffer.Length >= want ? _input.ReadAsync(offset, _packetBuffer.AsMemory(0, want), ct) : GrowPacketBytesAsync(offset, want, ct);
 
