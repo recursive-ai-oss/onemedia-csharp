@@ -700,6 +700,7 @@ internal sealed class MatroskaReader
                 Disposition = disposition,
                 Audio = audio,
                 Video = video,
+                UncarriedColour = BeyondColourCodes(e.Video?.Colour),
                 IsProtected = e.IsEncrypted,
             });
             states.Add(new TrackState { Entry = e, IsVideo = kind == TrackKind.Video, Enabled = true, Prefix = e.HeaderStripPrefix.ToArray(), Zlib = e.UsesZlib, DefaultDurationNs = e.DefaultDurationNs, CodecDelayTicks = Clock.NanosecondsToNearestTicks(e.CodecDelayNs) });
@@ -727,6 +728,20 @@ internal sealed class MatroskaReader
         static int Code(long v) => v is >= 0 and <= 255 ? (int)v : 2;
         int primaries = Code(c.Primaries), transfer = Code(c.TransferCharacteristics), matrix = Code(c.MatrixCoefficients);
         return primaries == 2 && transfer == 2 && matrix == 2 && c.Range is not (1 or 2) ? null : new ColorInfo(true, primaries, transfer, matrix, c.Range == 2);
+    }
+
+    private static string? BeyondColourCodes(MatroskaColour? c)
+    {
+        if (c is null)
+        {
+            return null;
+        }
+
+        List<string> parts = [];
+        if (c.Mastering is not null) { parts.Add("mastering display metadata"); }
+        if (c.MaxCll > 0 || c.MaxFall > 0) { parts.Add("content light level (MaxCLL, MaxFALL)"); }
+        if (c.ChromaSitingHorz > 0 || c.ChromaSitingVert > 0) { parts.Add("chroma siting"); }
+        return parts.Count == 0 ? null : string.Join(", ", parts);
     }
 
     // RFC 9559 §5.1.4.1.28.14-.16: the display size over the pixel size gives the pixel aspect ratio (a DisplayUnit of 3 is the display aspect ratio).

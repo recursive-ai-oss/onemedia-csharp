@@ -36,8 +36,9 @@ For callers that drive a `RemuxSession` themselves (trim, split, concatenation):
 `RemuxFormat`: `Mp4`, `M4a`, `M4v`, `Mov`, `ThreeGp`, `ThreeG2`, `FragmentedMp4`, `Cmaf` (one track), `Matroska`, `WebM`. The ISO family is written by `IsoMuxer`, Matroska and WebM by `MatroskaMuxer`
 (`docs/muxing-matroska.md`; WebM takes VP8, VP9, AV1, Vorbis and Opus only). `Faststart` has no meaning for Matroska, whose index is written by the muxer.
 
-What a Matroska or WebM output does not carry is listed: display rotation, AAC priming and edit lists (`Timing`), ISO sample entry boxes for colour, field order, clean aperture and HDR metadata (`CodecField`, `NotRepresentable`), and for WebM video the `Colour` element and `SegmentUID`
-(the validator the muxer is checked with rejects them there). The colour codes and range of a `colr` box are still written, as the `Colour` element of a Matroska (not WebM) output, although the box is listed. `Changes` notes that BlockAdditions, interlacing and stereo mode are not written.
+What a Matroska or WebM output does not carry is listed: display rotation, AAC priming and edit lists (`Timing`), ISO sample entry boxes for field order, clean aperture and HDR metadata (`CodecField`, `NotRepresentable`), and for WebM video the `Colour` element and `SegmentUID`
+(the validator the muxer is checked with rejects them there). The colour codes and range of a `colr` box (`nclx`, `nclc`) are written as the `Colour` element of a Matroska (not WebM) output; the box is listed only when they are not (an ICC profile, or a bitstream that signals other codes).
+For every output, colour codes and range that only the source container states and that do not arrive are reported (`colour`), as are a Matroska `Colour` element's mastering display metadata, content light level and chroma siting, which no output gets (`colour-metadata`). `Changes` notes that BlockAdditions, interlacing and stereo mode are not written.
 
 ## Choosing and dropping tracks
 

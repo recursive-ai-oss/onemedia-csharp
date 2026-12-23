@@ -443,31 +443,39 @@ internal sealed class IsoBmffEngine
         };
     }
 
-    // ISO/IEC 14496-12 §12.1.5: a "colr" box of type nclx holds H.273 codes and a range flag; QuickTime's nclc holds the codes alone. An ICC
-    // profile (another "colr" type) says nothing here.
     private static ColorInfo? ColorOf(SampleEntry? entry)
     {
         foreach (ExtensionBox box in entry?.Extensions ?? [])
         {
-            ReadOnlySpan<byte> p = box.Payload.Span;
-            if (box.TypeName != "colr" || p.Length < 10)
+            if (box.TypeName == "colr" && TryReadColour(box.Payload.Span, out ColorInfo? color))
             {
-                continue;
+                return color;
             }
-
-            bool nclx = p.StartsWith("nclx"u8) && p.Length >= 11;
-            if (!nclx && !p.StartsWith("nclc"u8))
-            {
-                continue;
-            }
-
-            // H.273 code points are eight bits; anything else is read as unspecified.
-            static int Code(uint v) => v <= 255 ? (int)v : 2;
-            int primaries = Code(Be.U16(p, 4)), transfer = Code(Be.U16(p, 6)), matrix = Code(Be.U16(p, 8));
-            return !nclx && primaries == 2 && transfer == 2 && matrix == 2 ? null : new ColorInfo(true, primaries, transfer, matrix, nclx && (p[10] & 0x80) != 0);
         }
 
         return null;
+    }
+
+    // ISO/IEC 14496-12 §12.1.5: a "colr" box of type nclx holds H.273 codes and a range flag; QuickTime's nclc holds the codes alone. False for
+    // any other type (an ICC profile). The description is null when an nclc box leaves all three codes unspecified.
+    internal static bool TryReadColour(ReadOnlySpan<byte> payload, out ColorInfo? color)
+    {
+        color = null;
+        bool nclx = payload.Length >= 11 && payload.StartsWith("nclx"u8);
+        if (!nclx && !(payload.Length >= 10 && payload.StartsWith("nclc"u8)))
+        {
+            return false;
+        }
+
+        // H.273 code points are eight bits; anything else is read as unspecified.
+        static int Code(uint v) => v <= 255 ? (int)v : 2;
+        int primaries = Code(Be.U16(payload, 4)), transfer = Code(Be.U16(payload, 6)), matrix = Code(Be.U16(payload, 8));
+        if (nclx || primaries != 2 || transfer != 2 || matrix != 2)
+        {
+            color = new ColorInfo(true, primaries, transfer, matrix, nclx && (payload[10] & 0x80) != 0);
+        }
+
+        return true;
     }
 
     // The track's average bit rate worked out from its sample size table, read when the property is first used and not before, so opening a file

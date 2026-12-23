@@ -281,6 +281,9 @@ public sealed record MediaTrack
     // True when Duration is what a gapless tag says is presented.
     internal bool IsGaplessTrimmed { get; init; }
 
+    // What a Matroska Colour element states beyond the codes and range, in words, for a remux report; null when nothing.
+    internal string? UncarriedColour { get; init; }
+
     /// <summary>Priming, end padding and start placement.</summary>
     public TrackEditInfo Edit { get; init; }
 

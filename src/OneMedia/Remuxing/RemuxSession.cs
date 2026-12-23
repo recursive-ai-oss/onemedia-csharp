@@ -567,8 +567,10 @@ public sealed class RemuxSession : IDisposable
                 else
                 {
                     s.Out = muxer.AddTrack(declared);
-                    ReportUnwrittenEntryBoxes(s);
+                    ReportUnwrittenEntryBoxes(s, declared);
                 }
+
+                ReportLostColour(s, declared);
             }
             catch (MuxRefusedException e) when (_options.AllowDrop)
             {
@@ -596,13 +598,55 @@ public sealed class RemuxSession : IDisposable
         _heldBytes = 0;
     }
 
-    // Matroska has no place for the colour, field-order, clean-aperture or HDR boxes of an ISO sample entry; the ISO path carries them.
-    private void ReportUnwrittenEntryBoxes(TrackState s)
+    // The Matroska muxer writes no field-order, clean-aperture or HDR box of an ISO sample entry; the ISO path carries them. Of "colr" it
+    // writes the codes and range, as the Colour element (not in WebM).
+    private void ReportUnwrittenEntryBoxes(TrackState s, MediaTrack declared)
     {
-        if (IsoOptions?.Invoke(s.Input)?.SampleEntryBoxes is { Count: > 0 } boxes)
+        if (IsoOptions?.Invoke(s.Input)?.SampleEntryBoxes is not { Count: > 0 } all)
+        {
+            return;
+        }
+
+        ColorInfo? written = _format == RemuxFormat.Matroska && declared.DescribeCodec() is { Color: { IsSignalled: true } color } ? color : null;
+        List<ReadOnlyMemory<byte>> boxes = all.Where(b => !IsWrittenColour(b.Span, written)).ToList();
+        if (boxes.Count > 0)
         {
             string types = string.Join(' ', boxes.Select(b => System.Text.Encoding.ASCII.GetString(b.Span.Slice(4, 4))));
-            _losses.Add(new RemuxLoss(LossKind.CodecField, LossReason.NotRepresentable, s.Input.Index, types, "The muxer does not write these sample entry boxes (colour, field order, clean aperture, HDR metadata)."));
+            _losses.Add(new RemuxLoss(LossKind.CodecField, LossReason.NotRepresentable, s.Input.Index, types, "The muxer does not write these sample entry boxes (field order, clean aperture, HDR metadata, or colour it cannot state: an ICC profile, codes other than the ones written)."));
+        }
+    }
+
+    // True when the box is a "colr" whose codes are in the Colour element written, or that states none.
+    private static bool IsWrittenColour(ReadOnlySpan<byte> box, ColorInfo? written) =>
+        box.Length >= 8 && box.Slice(4, 4).SequenceEqual("colr"u8) && IsoBmffEngine.TryReadColour(box[8..], out ColorInfo? stated) && (stated is null || stated == written);
+
+    // What the source container says of the colour and the output does not get.
+    private void ReportLostColour(TrackState s, MediaTrack declared)
+    {
+        if (declared.Video is not { } video)
+        {
+            return;
+        }
+
+        if (s.Input.UncarriedColour is { } rest)
+        {
+            _losses.Add(new RemuxLoss(LossKind.CodecField, LossReason.NotWritten, s.Input.Index, "colour-metadata", $"The Colour element's {rest} is not written."));
+        }
+
+        // WebM has its own entry for the whole element, and the ISO muxer copies a "colr" box it is given.
+        bool iso = _format is not (RemuxFormat.Matroska or RemuxFormat.WebM or RemuxFormat.MpegTs or RemuxFormat.M2ts);
+        if (video.Color is not { } color || _format == RemuxFormat.WebM
+            || (iso && IsoOptions?.Invoke(s.Input)?.SampleEntryBoxes?.Any(b => b.Length >= 8 && b.Span.Slice(4, 4).SequenceEqual("colr"u8)) == true))
+        {
+            return;
+        }
+
+        // Matroska writes what the track is described by; elsewhere only what the bitstream or configuration signals arrives.
+        MediaTrack arrives = _format == RemuxFormat.Matroska ? declared : declared with { Video = video with { Color = null } };
+        ColorInfo? output = arrives.DescribeCodec()?.Color;
+        if (output is not { IsSignalled: true } o || o.Primaries != color.Primaries || o.Transfer != color.Transfer || o.Matrix != color.Matrix || (color.FullRange && !o.FullRange))
+        {
+            _losses.Add(new RemuxLoss(LossKind.CodecField, LossReason.NotWritten, s.Input.Index, "colour", "The colour codes and range the container states are not written, and the bitstream does not signal the same."));
         }
     }
 
