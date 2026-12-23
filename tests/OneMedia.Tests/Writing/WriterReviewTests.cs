@@ -12,6 +12,7 @@ namespace RecursiveAI.OneMedia.Tests;
 /// a file that reads back, keeps every copied byte and every track's payload, and is what an in-place write would have produced when that is allowed.
 /// Set ONEMEDIA_REVIEW_OUT to a folder to keep every input/output pair for the oracle checks of tools/run-writer-review.sh.
 /// </summary>
+[Collection(AllocationMeasurements.Name)]
 public sealed class WriterReviewTests
 {
     private static string? DumpDir => Environment.GetEnvironmentVariable("ONEMEDIA_REVIEW_OUT");

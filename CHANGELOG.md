@@ -4,6 +4,32 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ## [Unreleased]
 
+### Added
+
+- `MediaTrack.MediaDuration`: the length of the stored media, before edit lists and gapless trimming.
+- Matroska and WebM `Colour`: the whole element, HDR metadata included, as `MatroskaTrackEntry.Video.Colour`; its colour codes and range as `VideoTrackInfo.Color`, which `MediaTrack.DescribeCodec()` reports when the codec's configuration signals none (it then returns a description where it returned null). Remuxing to Matroska keeps them.
+- MP4 and QuickTime `colr` (`nclx`, `nclc`): its colour codes and range as `VideoTrackInfo.Color`, reported by `MediaTrack.DescribeCodec()` when the codec's configuration signals none.
+- `SegmentParser.LastBlockAdditional`: the BlockAdditional of the current packet, such as the alpha plane of WebM video.
+
+### Changed
+
+These values differ from 1.1.0 for MP4-family files that are not fragmented:
+
+- `MediaTrack.Duration` is the presented length. With an edit list it is the sum of the edit segments, leading empty edits included, so it is in the movie timescale's precision; for the audio track an iTunes gapless tag describes, it is the tag's real frame count, plus any leading empty edit. It was the media header's duration, which is now `MediaDuration`. The file's duration follows where the movie header states none.
+- Video samples that no edit presents, past an edit's end or between two edits, carry `PacketAttributes.Discard`, as samples before the first edit already did. Remuxing to Matroska marks them invisible.
+
+And for all files:
+
+- `VideoTrackInfo.FrameRateNumerator` and `FrameRateDenominator` of MP4 tracks come from the sum of the sample durations, so files whose media header also counts the composition offset no longer report too low a rate (9.09 for 10 fps).
+- The language of an MP4 track with an extended language tag (`elng`) is that tag, for example `pt-BR`, not the three-letter code of the media header.
+- MPEG-2 AAC (object types 0x66 to 0x68) is named `mp4a.66` to `mp4a.68`, not `mp4a.40.N`.
+
+### Fixed
+
+- MP4 samples whose data reference points to another file (not flagged as this one, and not a `url ` entry without a location) are no longer read from this one; the track is reported with an `Unsupported` defect (`isobmff.external-data`) and gives no packets.
+- Seeking a Matroska or WebM file while reading a track that has no Cues (usually the sound, with the video disabled) uses another track's Cues instead of reading every Cluster between.
+- On Windows, reading packets from a file opened with `FileMediaSource` no longer allocates on each read of the file.
+
 ## [1.1.0] - 2026-12-22
 
 Update if you read files you did not create: this release fixes ways a damaged file could make reading it take far more time or memory than its size warrants, or throw an exception other than a `MediaException`.

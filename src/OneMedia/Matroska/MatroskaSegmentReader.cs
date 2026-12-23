@@ -39,6 +39,8 @@ internal sealed class MatroskaSegmentReader(MediaLimits limits, DefectLog defect
 
     public override ReadOnlySpan<byte> Data => _reader!.CurrentData;
 
+    public override ReadOnlySpan<byte> BlockAdditional => _reader!.LastBlockAdditional;
+
     public override void Reset()
     {
         base.Reset();

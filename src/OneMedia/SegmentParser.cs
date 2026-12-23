@@ -99,6 +99,13 @@ public sealed class SegmentParser : IDisposable
     public PacketView Current => _hasPacket ? new PacketView(_reader.Info, _reader.Data) : default;
 
     /// <summary>
+    /// The Matroska or WebM BlockAdditional (BlockAddID 1) of <see cref="Current"/>, such as the alpha plane of a WebM video frame, as
+    /// <see cref="Matroska.MatroskaDemuxer.LastBlockAdditional"/> gives it; empty when there is no packet, the block has none, or the stream is
+    /// ISO base media. Valid as long as the packet's bytes are.
+    /// </summary>
+    public ReadOnlySpan<byte> LastBlockAdditional => _hasPacket ? _reader.BlockAdditional : default;
+
+    /// <summary>
     /// Adds bytes to the end of the stream. They may be split anywhere. The bytes are copied. After <see cref="Read"/> has thrown they are ignored
     /// until <see cref="Reset"/>.
     /// </summary>

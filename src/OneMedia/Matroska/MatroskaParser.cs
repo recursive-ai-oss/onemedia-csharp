@@ -456,6 +456,7 @@ internal static class MatroskaParser
     private static MatroskaVideo ParseVideo(ReadOnlySpan<byte> payload, long payloadOffset, DefectLog defects)
     {
         long w = 0, h = 0, dw = 0, dh = 0, unit = 0, interlaced = 0, stereo = 0;
+        MatroskaColour? colour = null;
         EbmlChildren c = new(payload, payloadOffset, defects);
         while (c.MoveNext())
         {
@@ -468,11 +469,61 @@ internal static class MatroskaParser
                 case MatroskaIds.DisplayUnit: unit = Unsigned(c.Payload, 0, defects, c.Offset); break;
                 case MatroskaIds.FlagInterlaced: interlaced = Unsigned(c.Payload, 0, defects, c.Offset); break;
                 case MatroskaIds.StereoMode: stereo = Unsigned(c.Payload, 0, defects, c.Offset); break;
+                case MatroskaIds.Colour: colour = ParseColour(c.Payload, c.PayloadOffset, defects); break;
                 default: break;
             }
         }
 
-        return new MatroskaVideo(w, h, dw, dh, unit, interlaced, stereo);
+        return new MatroskaVideo(w, h, dw, dh, unit, interlaced, stereo) { Colour = colour };
+    }
+
+    // RFC 9559 §5.1.4.1.28.16 and following.
+    private static MatroskaColour ParseColour(ReadOnlySpan<byte> payload, long payloadOffset, DefectLog defects)
+    {
+        long matrix = 2, transfer = 2, primaries = 2, range = 0, bits = 0, subX = -1, subY = -1, sitingX = 0, sitingY = 0, maxCll = 0, maxFall = 0;
+        MatroskaMasteringMetadata? mastering = null;
+        EbmlChildren c = new(payload, payloadOffset, defects);
+        while (c.MoveNext())
+        {
+            switch (c.Id)
+            {
+                case MatroskaIds.MatrixCoefficients: matrix = Unsigned(c.Payload, 2, defects, c.Offset); break;
+                case MatroskaIds.TransferCharacteristics: transfer = Unsigned(c.Payload, 2, defects, c.Offset); break;
+                case MatroskaIds.ColourPrimaries: primaries = Unsigned(c.Payload, 2, defects, c.Offset); break;
+                case MatroskaIds.Range: range = Unsigned(c.Payload, 0, defects, c.Offset); break;
+                case MatroskaIds.BitsPerChannel: bits = Unsigned(c.Payload, 0, defects, c.Offset); break;
+                case MatroskaIds.ChromaSubsamplingHorz: subX = Unsigned(c.Payload, -1, defects, c.Offset); break;
+                case MatroskaIds.ChromaSubsamplingVert: subY = Unsigned(c.Payload, -1, defects, c.Offset); break;
+                case MatroskaIds.ChromaSitingHorz: sitingX = Unsigned(c.Payload, 0, defects, c.Offset); break;
+                case MatroskaIds.ChromaSitingVert: sitingY = Unsigned(c.Payload, 0, defects, c.Offset); break;
+                case MatroskaIds.MaxCll: maxCll = Unsigned(c.Payload, 0, defects, c.Offset); break;
+                case MatroskaIds.MaxFall: maxFall = Unsigned(c.Payload, 0, defects, c.Offset); break;
+                case MatroskaIds.MasteringMetadata: mastering = ParseMastering(c.Payload, c.PayloadOffset, defects); break;
+                default: break;
+            }
+        }
+
+        return new MatroskaColour(matrix, transfer, primaries, range, bits, subX, subY, sitingX, sitingY, maxCll, maxFall, mastering);
+    }
+
+    private static MatroskaMasteringMetadata ParseMastering(ReadOnlySpan<byte> payload, long payloadOffset, DefectLog defects)
+    {
+        Span<double> values = stackalloc double[10];
+        values.Fill(double.NaN);
+        EbmlChildren c = new(payload, payloadOffset, defects);
+        while (c.MoveNext())
+        {
+            // The ten values have consecutive IDs.
+            uint i = c.Id - MatroskaIds.PrimaryRChromaticityX;
+            if (i < 10 && Ebml.TryReadFloat(c.Payload, out double v))
+            {
+                values[(int)i] = v;
+            }
+        }
+
+        static double? Given(double v) => double.IsFinite(v) ? v : null;
+        return new MatroskaMasteringMetadata(Given(values[0]), Given(values[1]), Given(values[2]), Given(values[3]), Given(values[4]), Given(values[5]),
+            Given(values[6]), Given(values[7]), Given(values[8]), Given(values[9]));
     }
 
     private static MatroskaAudio ParseAudio(ReadOnlySpan<byte> payload, long payloadOffset, DefectLog defects)

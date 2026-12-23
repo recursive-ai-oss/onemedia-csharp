@@ -291,6 +291,9 @@ public sealed class IsoTrack
 
     internal SampleTableLayout Layout { get; init; } = new();
 
+    // Which sample entries keep their media in another file (§8.7.2), or null when all of it is here.
+    internal bool[]? ExternalEntries { get; init; }
+
     /// <summary>The track's <c>sbgp</c>/<c>sgpd</c> sample group boxes, kept as ranges (not applied to packet flags).</summary>
     public IReadOnlyList<ByteRange> SampleGroupBoxes { get; init; } = [];
 }

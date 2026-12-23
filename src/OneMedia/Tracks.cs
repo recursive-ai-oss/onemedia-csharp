@@ -191,7 +191,14 @@ public readonly record struct VideoTrackInfo(
     int PixelAspectNumerator = 1,
     int PixelAspectDenominator = 1,
     int FrameRateNumerator = 0,
-    int FrameRateDenominator = 0);
+    int FrameRateDenominator = 0)
+{
+    /// <summary>
+    /// The colour description the container states (the Matroska <c>Colour</c> element or the MP4 <c>colr</c> box), or null. <see cref="MediaTrack.DescribeCodec"/>
+    /// reports it when the codec's own configuration signals none.
+    /// </summary>
+    public Codecs.ColorInfo? Color { get; init; }
+}
 
 /// <summary>
 /// One segment of an edit list: a stretch of the track's media placed on the presentation timeline.
@@ -258,6 +265,18 @@ public sealed record MediaTrack
 
     /// <summary>Track duration in presentation time, or <see cref="MediaTime.Unknown"/>.</summary>
     public MediaTime Duration { get; init; } = MediaTime.Unknown;
+
+    /// <summary>
+    /// The length of the track's media as stored, before edit lists and gapless trimming: what <see cref="Edit"/> is applied to. The same as
+    /// <see cref="Duration"/> except where the reader applies them to that (ISO base media files that are not fragmented).
+    /// </summary>
+    public MediaTime MediaDuration
+    {
+        get => _mediaDuration ?? Duration;
+        init => _mediaDuration = value;
+    }
+
+    private readonly MediaTime? _mediaDuration;
 
     /// <summary>Priming, end padding and start placement.</summary>
     public TrackEditInfo Edit { get; init; }
@@ -354,7 +373,17 @@ public sealed record MediaTrack
     {
         if (!CodecParameterReader.TryDescribe(Codec, Configuration, out CodecParameters? p) || p is null)
         {
-            return StreamParameters;
+            p = StreamParameters;
+        }
+
+        if (Video?.Color is { } color && p?.Color.IsSignalled != true)
+        {
+            p = (p ?? new CodecParameters { Codec = Codec }) with { Color = color with { FullRange = color.FullRange || p?.Color.FullRange == true } };
+        }
+
+        if (p is null)
+        {
+            return null;
         }
 
         if (Codec == CodecId.Aac && !p.SbrPresent && p.CoreSampleRate > 0 && Audio is { } a && a.SampleRate == 2 * p.CoreSampleRate)

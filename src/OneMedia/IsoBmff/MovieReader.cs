@@ -132,6 +132,8 @@ public static class MovieReader
         string handlerName = string.Empty;
         List<EditListEntry> edits = [];
         BoxNode? stbl = null;
+        BoxNode? dref = null;
+        string? extendedLanguage = null;
         foreach (BoxNode child in trak.EnumerateChildren())
         {
             if (child.Type == BoxTypes.Tkhd)
@@ -163,9 +165,14 @@ public static class MovieReader
                             handlerName = ReadHandlerName(p);
                         }
                     }
+                    else if (m.Type == BoxTypes.Elng && extendedLanguage is null)
+                    {
+                        extendedLanguage = ReadExtendedLanguage(m);
+                    }
                     else if (m.Type == BoxTypes.Minf)
                     {
                         stbl ??= m.Find(BoxTypes.Stbl);
+                        dref ??= m.Find(BoxTypes.Dinf)?.Find(BoxTypes.Dref);
                     }
                 }
             }
@@ -193,7 +200,9 @@ public static class MovieReader
         return new IsoTrack(index)
         {
             Header = tkhd,
-            Media = mdhd,
+            // ISO/IEC 14496-12 §8.4.6: the extended language tag overrides the media header's packed code.
+            Media = extendedLanguage is null ? mdhd : mdhd with { Language = extendedLanguage },
+            ExternalEntries = ExternalEntries(dref, entries),
             HandlerType = handler,
             HandlerName = handlerName,
             Edits = edits,
@@ -201,6 +210,83 @@ public static class MovieReader
             Layout = layout,
             SampleGroupBoxes = groups,
         };
+    }
+
+    // ISO/IEC 14496-12 §8.4.6: a full box holding a null-terminated RFC 4646 (BCP 47) tag.
+    private static string? ReadExtendedLanguage(BoxNode node)
+    {
+        byte[] p = node.ReadPayload(4 + 256);
+        if (p.Length <= 4)
+        {
+            return null;
+        }
+
+        ReadOnlySpan<byte> tag = p.AsSpan(4);
+        int end = tag.IndexOf((byte)0);
+        if (end >= 0)
+        {
+            tag = tag[..end];
+        }
+
+        // A tag is ASCII letters, digits and hyphens; anything else leaves the media header's language in place.
+        foreach (byte b in tag)
+        {
+            if (!char.IsAsciiLetterOrDigit((char)b) && b != '-')
+            {
+                return null;
+            }
+        }
+
+        return tag.IsEmpty ? null : Encoding.ASCII.GetString(tag);
+    }
+
+    // ISO/IEC 14496-12 §8.7.2: each sample entry names a data reference; flag 1 of that reference says the media is in this file. Returns which
+    // sample entries point elsewhere, or null when none does. A missing table or an index outside it is read as this file.
+    private static bool[]? ExternalEntries(BoxNode? dref, List<SampleEntry> entries)
+    {
+        if (dref is null || entries.Count == 0)
+        {
+            return null;
+        }
+
+        byte[] p = dref.ReadPayload(4096);
+        List<bool> external = [];
+        for (int at = 8; at + 12 <= p.Length;)
+        {
+            external.Add(NamesAnotherFile(p.AsSpan(at)));
+            uint size = Be.U32(p, at);
+            if (size < 12 || size > p.Length - at)
+            {
+                break;
+            }
+
+            at += (int)size;
+        }
+
+        bool[]? result = null;
+        for (int i = 0; i < entries.Count; i++)
+        {
+            int reference = entries[i].DataReferenceIndex;
+            if (reference >= 1 && reference <= external.Count && external[reference - 1])
+            {
+                (result ??= new bool[entries.Count])[i] = true;
+            }
+        }
+
+        return result;
+    }
+
+    // §8.7.2: flag 1 says the media is in this file. Some writers forget it, so a "url " entry that names no location is read as this file
+    // too; one that names a location, and every other kind of entry without the flag, is elsewhere. The span starts at the entry's header.
+    internal static bool NamesAnotherFile(ReadOnlySpan<byte> entry)
+    {
+        if ((entry[11] & 1) != 0)
+        {
+            return false;
+        }
+
+        int size = (int)Math.Min(Be.U32(entry, 0), (uint)entry.Length);
+        return !entry.Slice(4, 4).SequenceEqual("url "u8) || (size > 12 && entry[12] != 0);
     }
 
     private static string ReadHandlerName(byte[] p)

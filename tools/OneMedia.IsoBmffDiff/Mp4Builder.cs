@@ -80,6 +80,15 @@ public static class Mp4Builder
 
         /// <summary>1-based sample description index for each chunk (default: 1 for all).</summary>
         public Func<int, int>? DescriptionOfChunk { get; set; }
+
+        /// <summary>Flags of the data reference entry; 1 says the media is in this file.</summary>
+        public uint DataReferenceFlags { get; set; } = 1;
+
+        /// <summary>The location the data reference entry names; null leaves the field out.</summary>
+        public string? DataReferenceLocation { get; set; }
+
+        /// <summary>Boxes added to the media box.</summary>
+        public byte[] ExtraMediaBoxes { get; set; } = [];
     }
 
     public static byte[] DefaultVideoEntry(string format = "avc1", int width = 64, int height = 48) =>
@@ -229,7 +238,7 @@ public static class Mp4Builder
 
         byte[] mdhd = Full("mdhd", 0, 0, U32(0, 0, s.Timescale, 0), U16(0x55C4), U16(0));
         byte[] hdlr = Full("hdlr", 0, 0, U32(0), Encoding.Latin1.GetBytes(s.Handler), new byte[12], Encoding.Latin1.GetBytes("h\0"));
-        byte[] dinf = Box("dinf", Full("dref", 0, 0, U32(1), Full("url ", 0, 1)));
+        byte[] dinf = Box("dinf", Full("dref", 0, 0, U32(1), Full("url ", 0, s.DataReferenceFlags, s.DataReferenceLocation is { } location ? Encoding.UTF8.GetBytes(location + "\0") : [])));
         byte[] media = Full(video ? "vmhd" : "smhd", 0, video ? 1u : 0u, new byte[8]);
 
         // sample tables
@@ -359,7 +368,7 @@ public static class Mp4Builder
 
         byte[] stbl = Box("stbl", stsd, sttsBox, cttsBox, stssBox, stscBox, stszBox, offsetsBox, s.ExtraStblBoxes ?? []);
         byte[] minf = Box("minf", media, dinf, stbl);
-        trakParts.Add(Box("mdia", mdhd, hdlr, minf));
+        trakParts.Add(Box("mdia", mdhd, hdlr, s.ExtraMediaBoxes, minf));
         return Box("trak", [.. trakParts]);
     }
 }

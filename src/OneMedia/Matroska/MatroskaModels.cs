@@ -61,7 +61,41 @@ public sealed class MatroskaInfo
 /// <param name="DisplayUnit">DisplayUnit: 0 pixels, 1 centimetres, 2 inches, 3 display aspect ratio, 4 unknown.</param>
 /// <param name="Interlaced">FlagInterlaced: 0 undetermined, 1 interlaced, 2 progressive.</param>
 /// <param name="StereoMode">StereoMode, 0 when absent.</param>
-public readonly record struct MatroskaVideo(long PixelWidth, long PixelHeight, long DisplayWidth, long DisplayHeight, long DisplayUnit, long Interlaced, long StereoMode);
+public readonly record struct MatroskaVideo(long PixelWidth, long PixelHeight, long DisplayWidth, long DisplayHeight, long DisplayUnit, long Interlaced, long StereoMode)
+{
+    /// <summary>The Colour element, or null.</summary>
+    public MatroskaColour? Colour { get; init; }
+}
+
+/// <summary>A Colour element of a video track (RFC 9559 §5.1.4.1.28.16), as stored. The code points are those of ITU-T H.273.</summary>
+/// <param name="MatrixCoefficients">MatrixCoefficients; 2 (unspecified) when absent.</param>
+/// <param name="TransferCharacteristics">TransferCharacteristics; 2 when absent.</param>
+/// <param name="Primaries">Primaries; 2 when absent.</param>
+/// <param name="Range">Range: 0 unspecified, 1 broadcast (limited), 2 full, 3 defined by the matrix and transfer codes.</param>
+/// <param name="BitsPerChannel">BitsPerChannel, 0 when absent.</param>
+/// <param name="ChromaSubsamplingHorz">ChromaSubsamplingHorz, -1 when absent.</param>
+/// <param name="ChromaSubsamplingVert">ChromaSubsamplingVert, -1 when absent.</param>
+/// <param name="ChromaSitingHorz">ChromaSitingHorz: 0 unspecified, 1 left collocated, 2 half.</param>
+/// <param name="ChromaSitingVert">ChromaSitingVert: 0 unspecified, 1 top collocated, 2 half.</param>
+/// <param name="MaxCll">MaxCLL, the brightest pixel in cd/m²; 0 when absent.</param>
+/// <param name="MaxFall">MaxFALL, the brightest frame average in cd/m²; 0 when absent.</param>
+/// <param name="Mastering">The mastering display, or null.</param>
+public sealed record MatroskaColour(long MatrixCoefficients, long TransferCharacteristics, long Primaries, long Range, long BitsPerChannel,
+    long ChromaSubsamplingHorz, long ChromaSubsamplingVert, long ChromaSitingHorz, long ChromaSitingVert, long MaxCll, long MaxFall, MatroskaMasteringMetadata? Mastering);
+
+/// <summary>The MasteringMetadata element: the SMPTE ST 2086 mastering display. A value is null when absent.</summary>
+/// <param name="RedX">CIE 1931 x of the red primary.</param>
+/// <param name="RedY">CIE 1931 y of the red primary.</param>
+/// <param name="GreenX">CIE 1931 x of the green primary.</param>
+/// <param name="GreenY">CIE 1931 y of the green primary.</param>
+/// <param name="BlueX">CIE 1931 x of the blue primary.</param>
+/// <param name="BlueY">CIE 1931 y of the blue primary.</param>
+/// <param name="WhitePointX">CIE 1931 x of the white point.</param>
+/// <param name="WhitePointY">CIE 1931 y of the white point.</param>
+/// <param name="LuminanceMax">Maximum luminance in cd/m².</param>
+/// <param name="LuminanceMin">Minimum luminance in cd/m².</param>
+public sealed record MatroskaMasteringMetadata(double? RedX, double? RedY, double? GreenX, double? GreenY, double? BlueX, double? BlueY,
+    double? WhitePointX, double? WhitePointY, double? LuminanceMax, double? LuminanceMin);
 
 /// <summary>An Audio element of a track entry (RFC 9559 §5.1.4.1.29).</summary>
 /// <param name="SamplingFrequency">SamplingFrequency in hertz, rounded to an integer; 8000 when absent.</param>

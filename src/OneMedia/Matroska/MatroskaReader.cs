@@ -1,3 +1,4 @@
+using RecursiveAI.OneMedia.Codecs;
 using System.Runtime.CompilerServices;
 using System.Buffers.Binary;
 
@@ -50,6 +51,7 @@ internal sealed class MatroskaReader
     private List<MatroskaSeekEntry> _seekEntries = [];
     private long _firstClusterPos = -1;
     private long _cuesPos = -1;
+    private int _cueTrack = -1; // the track whose Cues are the seek table, or -1 when it came from the Clusters
     private bool _seekPointsLoaded;
     private long[] _seekTimes = [];
     private long[] _seekPositions = [];
@@ -678,7 +680,7 @@ internal sealed class MatroskaReader
             {
                 (int parN, int parD) = PixelAspect(v);
                 (int fpsN, int fpsD) = FrameRate(e.DefaultDurationNs);
-                video = new VideoTrackInfo(Clamp(v.PixelWidth), Clamp(v.PixelHeight), 0, parN, parD, fpsN, fpsD);
+                video = new VideoTrackInfo(Clamp(v.PixelWidth), Clamp(v.PixelHeight), 0, parN, parD, fpsN, fpsD) { Color = ColorOf(v.Colour) };
             }
 
             AudioTrackInfo? audio = e.Audio is { } a ? new AudioTrackInfo(Clamp(a.OutputSamplingFrequency > 0 ? a.OutputSamplingFrequency : a.SamplingFrequency), Clamp(a.Channels), Clamp(a.BitDepth)) : null;
@@ -712,6 +714,20 @@ internal sealed class MatroskaReader
     }
 
     private static int Clamp(long value) => (int)Math.Clamp(value, 0, int.MaxValue);
+
+    // RFC 9559 §5.1.4.1.28.16: a description exists when a code or the range says something.
+    private static ColorInfo? ColorOf(MatroskaColour? c)
+    {
+        if (c is null)
+        {
+            return null;
+        }
+
+        // H.273 code points are eight bits; anything else is read as unspecified.
+        static int Code(long v) => v is >= 0 and <= 255 ? (int)v : 2;
+        int primaries = Code(c.Primaries), transfer = Code(c.TransferCharacteristics), matrix = Code(c.MatrixCoefficients);
+        return primaries == 2 && transfer == 2 && matrix == 2 && c.Range is not (1 or 2) ? null : new ColorInfo(true, primaries, transfer, matrix, c.Range == 2);
+    }
 
     // RFC 9559 §5.1.4.1.28.14-.16: the display size over the pixel size gives the pixel aspect ratio (a DisplayUnit of 3 is the display aspect ratio).
     private static (int, int) PixelAspect(MatroskaVideo v)
@@ -1549,8 +1565,84 @@ internal sealed class MatroskaReader
             return MediaTime.Unknown;
         }
 
+        if (mode == SeekMode.PreviousKeyframe && _cueTrack >= 0 && !_states[_cueTrack].Enabled)
+        {
+            index = await StepBackForEnabledAsync(index, target, ct).ConfigureAwait(false);
+        }
+
         _in.SeekTo(_seekPositions[index]);
         return Clock.Time(_seekTimes[index]);
+    }
+
+    // The seek table is another track's (a WebM file usually has Cues for its video only), so the Cluster it names may start the track being
+    // read after the target. Read from there to its first audio or video packet and go back a Cue when that is too late. The look is bounded:
+    // no further than the next Cluster the Cues name, and two steps back.
+    private async ValueTask<int> StepBackForEnabledAsync(int index, MediaTime target, CancellationToken ct)
+    {
+        bool any = false;
+        for (int i = 0; i < _states.Length; i++)
+        {
+            any |= _states[i].Enabled && Tracks[i].Kind is TrackKind.Audio or TrackKind.Video;
+        }
+
+        for (int steps = 0; any && steps < 2; steps++)
+        {
+            long position = _seekPositions[index];
+            int previous = index - 1;
+            while (previous >= 0 && _seekPositions[previous] == position)
+            {
+                previous--;
+            }
+
+            if (previous < 0)
+            {
+                break;
+            }
+
+            int next = index + 1;
+            while (next < _seekPositions.Length && _seekPositions[next] <= position)
+            {
+                next++;
+            }
+
+            if (await StartsByAsync(position, next < _seekPositions.Length ? _seekPositions[next] : long.MaxValue, target, ct).ConfigureAwait(false))
+            {
+                break;
+            }
+
+            index = previous;
+        }
+
+        _frameCount = 0;
+        _frameIndex = 0;
+        _inCluster = false;
+        return index;
+    }
+
+    // Whether the first enabled audio or video packet from the Cluster at position, looking no further than limit, is at or before target.
+    private async ValueTask<bool> StartsByAsync(long position, long limit, MediaTime target, CancellationToken ct)
+    {
+        _frameCount = 0;
+        _frameIndex = 0;
+        _inCluster = false;
+        _in.SeekTo(position);
+        while (true)
+        {
+            while (_frameIndex < _frameCount)
+            {
+                EmitFrame();
+                if (Tracks[CurrentInfo.TrackIndex].Kind is TrackKind.Audio or TrackKind.Video)
+                {
+                    MediaTime time = CurrentInfo.Pts.IsKnown ? CurrentInfo.Pts : CurrentInfo.Dts;
+                    return !time.IsKnown || time <= target;
+                }
+            }
+
+            if (_in.Position >= limit || !await StepAsync(ct).ConfigureAwait(false))
+            {
+                return false;
+            }
+        }
     }
 
     /// <summary>
@@ -1598,29 +1690,22 @@ internal sealed class MatroskaReader
         MatroskaParser.VerifyCrc(bytes, h.PayloadOffset, _defects, "Cues");
         List<MatroskaCuePoint> cues = MatroskaParser.ParseCues(bytes, h.PayloadOffset, _defects, _limits);
 
-        // Seek by the first video track that has cues, otherwise the first track that has any.
-        long chosen = -1;
-        foreach (TrackState s in _states)
+        // Seek by the first enabled video track that has cues, otherwise the first enabled track that has any. When no enabled track has them,
+        // another track's cues still say where the Clusters are (video's first), which beats reading every Cluster header.
+        int cueTrack = -1;
+        int rank = int.MaxValue;
+        for (int i = 0; i < _states.Length; i++)
         {
-            if (!s.Enabled)
+            TrackState s = _states[i];
+            int r = (s.Enabled ? 0 : 2) + (s.IsVideo ? 0 : 1);
+            if (r < rank && cues.Exists(c => c.Track == s.Entry.TrackNumber))
             {
-                continue;
-            }
-
-            if (cues.Exists(c => c.Track == s.Entry.TrackNumber))
-            {
-                if (s.IsVideo)
-                {
-                    chosen = s.Entry.TrackNumber;
-                    break;
-                }
-
-                if (chosen < 0)
-                {
-                    chosen = s.Entry.TrackNumber;
-                }
+                cueTrack = i;
+                rank = r;
             }
         }
+
+        long chosen = cueTrack >= 0 ? _states[cueTrack].Entry.TrackNumber : -1;
 
         List<(long Time, long Position)> points = [];
         foreach (MatroskaCuePoint c in cues)
@@ -1645,6 +1730,7 @@ internal sealed class MatroskaReader
             _seekPositions[i] = points[i].Position;
         }
 
+        _cueTrack = cueTrack;
         return true;
     }
 
