@@ -461,12 +461,45 @@ internal sealed class MovieFragment
         Skip(t);
     }
 
+    /// <summary>
+    /// The samples left in the current run of track fragment <paramref name="trafIndex"/> that differ from the one just taken only in where and
+    /// when they are: a run without per-sample fields, past its first sample (which may have flags of its own). Such a run states a count that
+    /// no bytes of the fragment stand behind, so what walks samples without reading them steps over these by arithmetic.
+    /// </summary>
+    public long Alike(int trafIndex)
+    {
+        TrafInfo t = _trafs[trafIndex];
+        return t.Active && t.InRun >= 2 && t.Runs[t.Run].EntrySize == 0 ? (long)t.Runs[t.Run].SampleCount - t.InRun : 0;
+    }
+
+    /// <summary>Consumes <paramref name="count"/> of the samples <see cref="Alike"/> counted, as that many calls of <see cref="Advance"/> would.</summary>
+    public void SkipAlike(int trafIndex, long count, TrackState[] states)
+    {
+        if (count <= 0)
+        {
+            return;
+        }
+
+        TrafInfo t = _trafs[trafIndex];
+        t.DataOffset += count * Math.Min(t.DefaultSize, int.MaxValue);
+        t.Dts += count * t.DefaultDuration;
+        t.InRun = (uint)(t.InRun + count);
+        states[t.TrackIndex].NextFragmentDts = t.Dts;
+        Skip(t);
+    }
+
     /// <summary>Consumes the samples that start before <paramref name="offset"/> (used to land a seek inside a fragment).</summary>
     public void SkipBefore(TrackState[] states, long offset)
     {
         while (Peek(states, out FragmentSample s, out int traf) && s.Offset < offset)
         {
             Advance(traf, s, states);
+            long alike = Alike(traf);
+            long next = _trafs[traf].DataOffset;
+            if (alike > 0 && next < offset)
+            {
+                SkipAlike(traf, s.Size == 0 ? alike : Math.Min(alike, ((offset - next - 1) / s.Size) + 1), states);
+            }
         }
     }
 
@@ -480,6 +513,7 @@ internal sealed class MovieFragment
             {
                 FragmentSample s = Read(t);
                 Advance(i, s, states);
+                SkipAlike(i, Alike(i), states);
             }
         }
     }

@@ -170,6 +170,9 @@ internal sealed class SampleCursor
 
     public ref readonly TableSample Current => ref _current;
 
+    /// <summary>After <see cref="SeekToSample"/>: the first sample that shares the current one's entry of the composition offset table (or its lack of one).</summary>
+    public long CompositionRunStart { get; private set; }
+
     public long SyncSampleCount => _hasStss ? _stssCount : SampleCount;
 
     /// <summary>Moves to the next sample; false at the end of the table or where it stops making sense.</summary>
@@ -270,6 +273,7 @@ internal sealed class SampleCursor
 
         // composition offsets
         _cto = 0;
+        CompositionRunStart = 0;
         if (_cttsRuns > 0)
         {
             long cr = 0, first = 0;
@@ -288,6 +292,7 @@ internal sealed class SampleCursor
                 cr++;
             }
 
+            CompositionRunStart = first;
             if (_cttsLeft == 0)
             {
                 _cttsRun = _cttsRuns;
@@ -359,9 +364,10 @@ internal sealed class SampleCursor
         }
         else
         {
-            for (long s = firstInChunk; s < index; s++)
+            // The size table ends where the source does, whatever the counts say: the samples past it add nothing.
+            for (long s = firstInChunk; s < index && TrySizeOf(s, out int size); s++)
             {
-                inChunk += SizeOf(s);
+                inChunk += size;
             }
         }
 
@@ -494,11 +500,14 @@ internal sealed class SampleCursor
         return lo < _stssCount && _stss.TryU32(lo * 4, out uint s) ? s - 1L : -1;
     }
 
-    private int SizeOf(long index)
+    private int SizeOf(long index) => TrySizeOf(index, out int size) ? size : 0;
+
+    private bool TrySizeOf(long index, out int size)
     {
         if (_t.ConstantSize != 0)
         {
-            return (int)Math.Min(_t.ConstantSize, int.MaxValue);
+            size = (int)Math.Min(_t.ConstantSize, int.MaxValue);
+            return true;
         }
 
         uint v = 0;
@@ -509,7 +518,8 @@ internal sealed class SampleCursor
             8 => _sizes.TryU8(index, out byte b) && Set(b, out v),
             _ => _sizes.TryU8(index / 2, out byte n) && Set((index & 1) == 0 ? (uint)(n >> 4) : (uint)(n & 0xF), out v),
         };
-        return ok ? (int)Math.Min(v, int.MaxValue) : 0;
+        size = ok ? (int)Math.Min(v, int.MaxValue) : 0;
+        return ok;
 
         static bool Set(uint value, out uint v)
         {

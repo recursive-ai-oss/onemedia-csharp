@@ -974,7 +974,15 @@ internal sealed class IsoBmffEngine
             bool disposable = ((f.Flags >> 22) & 3) == 2;
             if (Describe(States[f.TrackIndex], f.Offset, f.Size, f.Dts, f.CompositionOffset, f.Duration, sync, disposable, out info))
             {
+                LastFragmentTraf = traf;
                 return true;
+            }
+
+            // Samples alike lie further on, so what refused this one refuses them too, except an offset still before the start of the file.
+            long alike = Fragment.Alike(traf);
+            if (alike > 0)
+            {
+                Fragment.SkipAlike(traf, f.Offset < 0 && f.Size > 0 ? Math.Min(alike, -(f.Offset + 1) / f.Size) : alike, States);
             }
         }
 
@@ -982,6 +990,12 @@ internal sealed class IsoBmffEngine
         info = default;
         return false;
     }
+
+    /// <summary>The track fragment of the sample <see cref="TryNextFragmentSample"/> last gave.</summary>
+    public int LastFragmentTraf { get; private set; }
+
+    /// <summary>True when a sample of <paramref name="size"/> bytes at <paramref name="offset"/> ends within the file.</summary>
+    public bool EndsInFile(Int128 offset, int size) => offset <= _fileLength - size;
 
     private bool Describe(TrackState s, long offset, int size, long dts, long cto, long duration, bool sync, bool disposable, out PacketInfo info)
     {
@@ -1108,7 +1122,11 @@ internal sealed class IsoBmffEngine
             // A sync sample's presentation time can lie after its decode time; step back to one that does not pass the target.
             while (sync > 0 && pc.SeekToSample(sync) && pc.Current.Dts + pc.Current.CompositionOffset > targetTicks)
             {
-                long prev = pc.SyncAtOrBefore(sync - 1);
+                // Every sample with this composition offset that decodes later than the target less the offset passes the target too, however
+                // many the tables list: step straight to before them.
+                long offset = pc.Current.CompositionOffset;
+                long latest = targetTicks >= offset ? pc.FindSampleByDecodeTime(targetTicks - offset) : -1;
+                long prev = pc.SyncAtOrBefore(Math.Max(0, Math.Min(sync - 1, Math.Max(latest, pc.CompositionRunStart - 1))));
                 if (prev >= sync)
                 {
                     break;

@@ -87,6 +87,131 @@ public class OverstatedLengthTests
         Assert.Equal(10, packets);
     }
 
+    // One AAC track: each fragment has two runs of `count` samples, the first of each with flags of its own. A run either states its samples by
+    // count alone, or lists a size for each, which is the same file read one sample at a time.
+    private static byte[] Fragmented(int count, bool listed, uint firstFlags, uint restFlags, int fragments)
+    {
+        byte[] source = File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "testdata", "segments", "audio-aac.mp4"));
+        List<byte> file = [.. source[..(source.AsSpan().IndexOf("moof"u8) - 4)]];
+        for (int f = 0; f < fragments; f++)
+        {
+            byte[] Run(int dataOffset) => Full("trun", 0, listed ? 0x000205u : 0x000005u,
+                Cat(U32((uint)count, (uint)dataOffset, firstFlags), listed ? U32([.. Enumerable.Repeat(4u, count)]) : []));
+
+            byte[] Moof(int data) => Box("moof", Full("mfhd", 0, 0, U32((uint)f + 1)), Box("traf",
+                Full("tfhd", 0, 0x020038, U32(1, 1024, 4, restFlags)), Full("tfdt", 0, 0, U32((uint)(f * 2 * count * 1024))), Run(data), Run(data + (count * 4))));
+
+            byte[] moof = Moof(0);
+            file.AddRange(Moof(moof.Length + 8));
+            file.AddRange(Box("mdat", [.. Enumerable.Range(0, 2 * count).SelectMany(i => U32((uint)((f << 16) | i)))]));
+        }
+
+        return [.. file];
+    }
+
+    private static List<string> Seeks(IMediaSource source)
+    {
+        using IsoBmffDemuxer demuxer = IsoBmffDemuxer.Open(source);
+        List<string> seen = [];
+        foreach (SeekMode mode in new[] { SeekMode.PreviousKeyframe, SeekMode.NextKeyframe })
+        {
+            for (long sample = -1; sample < 1300; sample += 37)
+            {
+                foreach (long tick in new[] { (sample * 1024) - 1, sample * 1024, (sample * 1024) + 1 })
+                {
+                    string line = $"{mode} {tick}: {demuxer.Seek(new MediaTime(tick, demuxer.Tracks[0].Timescale), mode).Ticks}";
+                    for (int i = 0; i < 3 && demuxer.TryReadPacket(out PacketView p); i++)
+                    {
+                        line += $" / {p.Info.Pts.Ticks} {p.Info.IsKeyframe} {Convert.ToHexString(p.Data)}";
+                    }
+
+                    seen.Add(line);
+                }
+            }
+        }
+
+        return seen;
+    }
+
+    private const uint Key = 0x02000000, NotKey = 0x01010000;
+
+    [Theory]
+    [InlineData(Key, Key, 0)]
+    [InlineData(Key, NotKey, 0)]
+    [InlineData(NotKey, Key, 0)]
+    [InlineData(Key, Key, 250)] // cut inside the last fragment's data
+    public void SeekingInRunsStatedByCountLandsWhereListedRunsDo(uint first, uint rest, int cut)
+    {
+        byte[] counted = Fragmented(200, listed: false, first, rest, fragments: 3);
+        byte[] listed = Fragmented(200, listed: true, first, rest, fragments: 3);
+
+        Assert.Equal(Seeks(new MemoryMediaSource(listed.AsMemory(0, listed.Length - cut))), Seeks(new MemoryMediaSource(counted.AsMemory(0, counted.Length - cut))));
+    }
+
+    // Far more samples than could be walked one at a time within the time given, on any machine.
+    [Fact]
+    public async Task SeekingDoesNotWalkTheSamplesARunOnlyCounts()
+    {
+        byte[] source = File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "testdata", "segments", "audio-aac.mp4"));
+        int init = source.AsSpan().IndexOf("moof"u8) - 4;
+        byte[] run = Full("trun", 0, 0, U32(100_000_000));
+        byte[] moof = Box("moof", Full("mfhd", 0, 0, U32(1)), Box("traf",
+            [Full("tfhd", 0, 0x020018, U32(1, 1024, 4)), Full("tfdt", 0, 0, U32(0)), .. Enumerable.Repeat(run, 40)]));
+        byte[] file = [.. source[..init], .. moof, .. Box("mdat", new byte[16])];
+
+        await Task.Run(() =>
+        {
+            using IsoBmffDemuxer demuxer = IsoBmffDemuxer.Open(new Overstated(file));
+            foreach (SeekMode mode in new[] { SeekMode.PreviousKeyframe, SeekMode.NextKeyframe })
+            {
+                demuxer.Seek(new MediaTime(1, 1), mode);
+                demuxer.Seek(new MediaTime(4_611_686_018, 1), mode);
+            }
+        }).WaitAsync(TimeSpan.FromSeconds(30));
+    }
+
+    // A composition offset larger than the target sends a seek back over every sample that shares it.
+    [Fact]
+    public async Task SeekingDoesNotStepBackOverTheSamplesATableOnlyCounts()
+    {
+        byte[] file = Movie(new TrackSpec { SampleCount = 10, SamplesPerChunk = 10, ConstantSizeBox = true, CompositionOffsetOf = _ => 1 << 30 });
+        Patch(file, "stsz", 8, 100_000_000);
+        Patch(file, "stts", 8, 100_000_000);
+        Patch(file, "stsc", 12, 100_000_000);
+        Patch(file, "ctts", 8, 100_000_000);
+
+        await Task.Run(() =>
+        {
+            using IsoBmffDemuxer demuxer = IsoBmffDemuxer.Open(new Overstated(file));
+            for (int i = 0; i < 20; i++)
+            {
+                Assert.Equal(1 << 30, demuxer.Seek(new MediaTime(1_000_000, 1)).Ticks);
+            }
+        }).WaitAsync(TimeSpan.FromSeconds(30));
+    }
+
+    [Fact]
+    public void SeekingStopsSummingSizesWhereTheSizeTableEnds()
+    {
+        TrackSpec track = new() { SampleCount = 10, SamplesPerChunk = 10 };
+        byte[] file = Build([track], moovFirst: false).ToArray([track]);
+        // The movie box and everything down to the size table state far more than is there, the table last in what arrives.
+        foreach (string box in new[] { "moov", "trak", "mdia", "minf", "stbl", "stsz" })
+        {
+            Patch(file, box, -8, 0x7000_0000);
+        }
+
+        Patch(file, "stsz", 8, 90_000_000);
+        Patch(file, "stts", 8, 90_000_000);
+        Patch(file, "stsc", 12, 90_000_000);
+        // The size table is moved behind the other tables, and only its first ten entries are kept.
+        int at = file.AsSpan().IndexOf("stsz"u8) - 4;
+        byte[] sizes = file[at..(at + 8 + 12 + 40)]; // header, fields, ten sizes
+        byte[] moved = [.. file[..at], .. file[(at + sizes.Length)..], .. sizes];
+        using IsoBmffDemuxer demuxer = IsoBmffDemuxer.Open(new Overstated(moved));
+        demuxer.Seek(new MediaTime(3_000_000, 1));
+    }
+
     [Fact]
     public void AnOggPageListingEndsWithTheSource() =>
         Assert.Empty(OggPages.Enumerate(new Overstated(new byte[100])));

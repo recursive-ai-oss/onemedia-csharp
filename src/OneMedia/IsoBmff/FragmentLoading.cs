@@ -112,7 +112,7 @@ internal static class FragmentSeeker
         }
 
         long[] snapshot = new long[states.Length];
-        long[]? bestSnapshot = null;
+        long[] bestSnapshot = new long[states.Length];
         long bestMoof = -1, bestOffset = -1;
         MediaTime bestPts = MediaTime.Unknown;
         long position = firstFragmentPosition;
@@ -152,8 +152,11 @@ internal static class FragmentSeeker
             engine.BeginFragment(loc.Offset);
             while (engine.TryNextFragmentSample(out PacketInfo p))
             {
+                int traf = engine.LastFragmentTraf;
+                long alike = engine.Fragment.Alike(traf);
                 if (p.TrackIndex != primary.Info.Index || !p.IsKeyframe)
                 {
+                    engine.Fragment.SkipAlike(traf, alike, states);
                     continue;
                 }
 
@@ -170,7 +173,7 @@ internal static class FragmentSeeker
                         bestMoof = loc.Offset;
                         bestOffset = p.SourceRange.Offset;
                         bestPts = p.Pts;
-                        bestSnapshot = (long[])snapshot.Clone();
+                        snapshot.CopyTo(bestSnapshot, 0);
                     }
                 }
                 else if (p.Pts >= target)
@@ -178,14 +181,22 @@ internal static class FragmentSeeker
                     bestMoof = loc.Offset;
                     bestOffset = p.SourceRange.Offset;
                     bestPts = p.Pts;
-                    bestSnapshot = (long[])snapshot.Clone();
+                    snapshot.CopyTo(bestSnapshot, 0);
                     done = true;
                     break;
+                }
+
+                // Of the samples alike that follow, only the last that does not pass the target (or the first that reaches it) can matter.
+                if (alike > 0)
+                {
+                    bool previous = mode == SeekMode.PreviousKeyframe;
+                    long passed = Before(engine, p, alike, target, previous);
+                    engine.Fragment.SkipAlike(traf, previous ? passed - 1 : passed, states);
                 }
             }
         }
 
-        if (bestMoof < 0 || bestSnapshot is null)
+        if (bestMoof < 0)
         {
             setNextPosition(long.MaxValue);
             return MediaTime.Unknown;
@@ -207,6 +218,29 @@ internal static class FragmentSeeker
         setNextPosition(again.End);
         engine.Fragment.SkipBefore(states, bestOffset);
         return bestPts;
+    }
+
+    // How many of the `count` samples alike after `p` start before the target; with `orAt`, at or before it and within the file.
+    private static long Before(IsoBmffEngine engine, in PacketInfo p, long count, MediaTime target, bool orAt)
+    {
+        long low = 0, high = count;
+        while (low < high)
+        {
+            long middle = low + ((high - low + 1) / 2);
+            long timescale = p.Pts.Timescale;
+            MediaTime pts = new(TimeBounds.Clamp((long)Int128.Min(p.Pts.Ticks + ((Int128)middle * p.Duration.Ticks), long.MaxValue), timescale), timescale);
+            bool passed = orAt ? pts <= target && engine.EndsInFile(p.SourceRange.Offset + ((Int128)middle * p.Size), p.Size) : pts < target;
+            if (passed)
+            {
+                low = middle;
+            }
+            else
+            {
+                high = middle - 1;
+            }
+        }
+
+        return low;
     }
 }
 

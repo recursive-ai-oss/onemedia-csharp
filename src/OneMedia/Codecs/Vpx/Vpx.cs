@@ -140,7 +140,8 @@ public readonly record struct Vp9FrameHeader
                     return false;
                 }
 
-                // §6.2: profile 0 intra-only frames use 8-bit 4:2:0 BT.601 without a colour_config
+                // §6.2: profile 0 intra-only frames use 8-bit 4:2:0 BT.601 without a colour_config. It gives them no color_range, and a header
+                // read alone has no earlier frame to take one from: FullRange stays false (studio range).
                 h = profile > 0 ? ReadColorConfig(ref r, h) : h with { BitDepth = 8, ColorSpace = 1, SubsamplingX = true, SubsamplingY = true };
                 r.SkipBits(8); // refresh_frame_flags
                 h = h with { Width = (int)r.ReadBits(16) + 1, Height = (int)r.ReadBits(16) + 1, HasSize = true, IntraOnly = true };
