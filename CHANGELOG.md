@@ -39,6 +39,7 @@ And for all files:
 - Seeking a Matroska or WebM file whose Cues begin past the target, such as one with a single late entry, starts from the first Cluster instead of jumping forward to that entry.
 - After a seek in a Matroska or WebM file, sound starts at or before the target: a packet stored ahead of the keyframe is no longer dropped.
 - A Matroska or WebM Cue that points inside a Cluster no longer leaves a seek with nothing to read: the index is set aside and the Clusters are used.
+- A Matroska header stripping whose scope includes the private data is now undone in the codec configuration too, not only in the frames.
 - On Windows, reading packets from a file opened with `FileMediaSource` no longer allocates on each read of the file.
 
 ## [1.1.0] - 2026-12-22
