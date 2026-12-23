@@ -80,4 +80,14 @@ public class MatroskaSeekTests
         Assert.Equal((800L, true), (picture, key));
         Assert.True(!sound || heard <= 1000, $"sound from {heard}");
     }
+
+    [Theory]
+    [InlineData(0, 0)]
+    [InlineData(1000, 0)] // no point names a later place before the target, and finding one would take reading every Cluster
+    public void ACueIndexThatStartsPastTheTargetDoesNotJumpForward(int target, int expected)
+    {
+        (long picture, bool key, long? heard) = Seek(Film([(1600, 8)]), target);
+        Assert.Equal(((long)expected, true), (picture, key));
+        Assert.True(heard <= target, $"sound from {heard}");
+    }
 }

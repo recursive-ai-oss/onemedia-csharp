@@ -1809,6 +1809,12 @@ internal sealed class MatroskaReader
         }
 
         points.Sort((a, b) => a.Time != b.Time ? a.Time.CompareTo(b.Time) : a.Position.CompareTo(b.Position));
+
+        // An index need not name the first Cluster; without a point for it, a target before the first entry would jump forward to it.
+        if (points[0].Position > _firstClusterPos)
+        {
+            points.Insert(0, (Math.Min(0, points[0].Time), _firstClusterPos));
+        }
         _seekTimes = new long[points.Count];
         _seekPositions = new long[points.Count];
         for (int i = 0; i < points.Count; i++)

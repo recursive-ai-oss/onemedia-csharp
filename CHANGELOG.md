@@ -36,6 +36,7 @@ And for all files:
 - The MPEG-TS muxer writes the three-letter code of a tag such as `pt-BR` (`por`; a transport stream has no place for the region), and the Matroska muxer writes that code in `Language` beside the tag in `LanguageBCP47`, instead of `und`.
 - The MP4 and QuickTime muxer writes a language that is more than a three-letter code, such as `pt-BR`, as an extended language tag (`elng`) with the matching three-letter code (`por`) in the media header, instead of `und`.
 - Seeking a Matroska or WebM file starts its video at a keyframe at or before the target where the Cues or Clusters do not begin with one, as in files without Cues: it looks back up to 128 index points or 32 MiB.
+- Seeking a Matroska or WebM file whose Cues begin past the target, such as one with a single late entry, starts from the first Cluster instead of jumping forward to that entry.
 - On Windows, reading packets from a file opened with `FileMediaSource` no longer allocates on each read of the file.
 
 ## [1.1.0] - 2026-12-22
