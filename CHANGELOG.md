@@ -33,6 +33,7 @@ And for all files:
 - MP4 samples whose data reference points to another file (not flagged as this one, and not a `url ` entry without a location) are no longer read from this one; the track is reported with an `Unsupported` defect (`isobmff.external-data`) and gives no packets.
 - Seeking a Matroska or WebM file while reading a track that has no Cues (usually the sound, with the video disabled) uses another track's Cues instead of reading every Cluster between.
 - A remux report no longer lists a `colr` box whose colour codes are written to Matroska, and it now lists the colour a source container states that does not arrive in the output, including Matroska HDR metadata.
+- The MP4 and QuickTime muxer writes a language that is more than a three-letter code, such as `pt-BR`, as an extended language tag (`elng`) with the matching three-letter code (`por`) in the media header, instead of `und`.
 - On Windows, reading packets from a file opened with `FileMediaSource` no longer allocates on each read of the file.
 
 ## [1.1.0] - 2026-12-22

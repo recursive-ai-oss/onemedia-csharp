@@ -362,17 +362,32 @@ public sealed partial class IsoMuxer
 
     private static bool IsLowerLetter(char c) => c is >= 'a' and <= 'z';
 
-    private static ushort PackLanguage(string? language, out bool valid)
+    // The media header's packed code, and the tag an "elng" box must carry because three letters do not say it (§8.4.6), or null.
+    private static ushort PackLanguage(string? language, out string? extended, out bool valid)
     {
+        extended = null;
         valid = true;
-        if (language is { Length: 3 } && IsLowerLetter(language[0]) && IsLowerLetter(language[1]) && IsLowerLetter(language[2]))
+        if (IsPlainCode(language))
         {
-            return (ushort)(((language[0] - 0x60) << 10) | ((language[1] - 0x60) << 5) | (language[2] - 0x60));
+            return Pack(language!);
         }
 
-        valid = language is null or "und" or "";
+        if (language is not (null or ""))
+        {
+            valid = LanguageTags.TryParse(language, out string? code);
+            extended = valid ? language : null;
+            if (code is not null)
+            {
+                return Pack(code);
+            }
+        }
+
         return 0x55C4; // "und"
     }
+
+    private static bool IsPlainCode(string? s) => s is { Length: 3 } && IsLowerLetter(s[0]) && IsLowerLetter(s[1]) && IsLowerLetter(s[2]);
+
+    private static ushort Pack(string code) => (ushort)(((code[0] - 0x60) << 10) | ((code[1] - 0x60) << 5) | (code[2] - 0x60));
 
     /// <summary>Builds the movie box for the current state; <paramref name="baseOffset"/> is the file offset of the first payload byte.</summary>
     private BoxStack BuildMoov(long baseOffset, bool fragmented)
@@ -518,10 +533,10 @@ public sealed partial class IsoMuxer
         }
 
         b.Begin("mdia");
-        ushort language = PackLanguage(d.Language, out bool languageValid);
+        ushort language = PackLanguage(d.Language, out string? extendedLanguage, out bool languageValid);
         if (!languageValid && !_notes.Exists(n => n.StartsWith($"Track {d.Index}: the language", StringComparison.Ordinal)))
         {
-            _notes.Add($"Track {d.Index}: the language '{d.Language}' is not a three-letter code and was written as 'und'.");
+            _notes.Add($"Track {d.Index}: the language '{d.Language}' is not a language tag and was written as 'und'.");
         }
 
         bool mv1 = s.MediaDuration > uint.MaxValue || created > uint.MaxValue;
@@ -575,6 +590,14 @@ public sealed partial class IsoMuxer
         }
 
         b.End();
+
+        if (extendedLanguage is not null)
+        {
+            b.BeginFull("elng", 0, 0);
+            b.Utf8(extendedLanguage);
+            b.U8(0);
+            b.End();
+        }
 
         b.Begin("minf");
         switch (t.Plan.Header)
