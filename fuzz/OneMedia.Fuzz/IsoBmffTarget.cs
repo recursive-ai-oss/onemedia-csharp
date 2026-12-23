@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Threading;
 using RecursiveAI.OneMedia;
 using RecursiveAI.OneMedia.IsoBmff;
 
@@ -9,7 +10,8 @@ namespace RecursiveAI.OneMedia.Fuzz;
 /// <summary>
 /// Fuzz target for the ISO BMFF reader. The first input byte picks the path (bit 0: read it as a forward-only stream; bit 1: seek around
 /// after reading; bit 2: also open it through the format registry; bit 3: read it through a
-/// stream source, which unlike the memory source refuses offsets it cannot express); the rest is the file. Anything other than a <see cref="MediaException"/> escaping is a finding.
+/// stream source, which unlike the memory source refuses offsets it cannot express; bit 4: read it from a source that states a length
+/// of 1 TiB); the rest is the file. Anything other than a <see cref="MediaException"/> escaping is a finding.
 /// </summary>
 internal static class IsoBmffTarget
 {
@@ -47,7 +49,7 @@ internal static class IsoBmffTarget
         {
             using IsoBmffDemuxer d = forward
                 ? IsoBmffDemuxer.Open(new StreamForwardSource(new MemoryStream(file)), options)
-                : IsoBmffDemuxer.Open((input[0] & 8) != 0 ? new StreamMediaSource(new MemoryStream(file)) : new MemoryMediaSource(file), options);
+                : IsoBmffDemuxer.Open((input[0] & 16) != 0 ? new Overstated(file) : (input[0] & 8) != 0 ? new StreamMediaSource(new MemoryStream(file)) : new MemoryMediaSource(file), options);
             Drain(d, 20_000);
             if (seek && d.CanSeek)
             {
@@ -90,6 +92,28 @@ internal static class IsoBmffTarget
             }
         }
         catch (MediaException)
+        {
+        }
+    }
+
+    // A length can come from a web server's header: reading must follow the bytes that are there.
+    private sealed class Overstated(byte[] data) : IMediaSource
+    {
+        public long Length => 1L << 40;
+
+        public int Read(long offset, Span<byte> destination, CancellationToken cancellationToken = default)
+        {
+            ArgumentOutOfRangeException.ThrowIfNegative(offset);
+            int n = (int)Math.Clamp(data.Length - offset, 0, destination.Length);
+            if (n > 0)
+            {
+                data.AsSpan((int)offset, n).CopyTo(destination);
+            }
+
+            return n;
+        }
+
+        public void Dispose()
         {
         }
     }
