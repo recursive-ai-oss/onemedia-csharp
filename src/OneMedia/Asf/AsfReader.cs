@@ -25,6 +25,46 @@ internal sealed class AsfReader
     private byte[] _packetBuffer = [];
     private int _packetSize; // the largest packet the header states
 
+    private long _heldAt; // the file offset of the first byte in the packet buffer
+    private int _held;    // how many bytes from there on it holds
+
+    // A packet read takes the largest packet's worth of bytes, so where packets differ in size it runs into the next ones. A forward-only
+    // source cannot give those again: they move to the front of the buffer and only what follows them is read.
+    private async ValueTask<int> ReadNextPacketAsync(long offset, int want, CancellationToken ct)
+    {
+        if (_input.CanSeek)
+        {
+            return await ReadPacketBytesAsync(offset, want, ct).ConfigureAwait(false);
+        }
+
+        long end = _heldAt + _held;
+        int kept = offset >= _heldAt && offset < end ? (int)Math.Min(want, end - offset) : 0;
+        if (kept > 0)
+        {
+            _packetBuffer.AsSpan((int)(offset - _heldAt), kept).CopyTo(_packetBuffer);
+        }
+
+        int got = kept;
+        while (got < want)
+        {
+            if (got == _packetBuffer.Length)
+            {
+                Array.Resize(ref _packetBuffer, DeclaredRead.Next(got, want, 0));
+            }
+
+            int n = await _input.ReadAsync(offset + got, _packetBuffer.AsMemory(got, Math.Min(want, _packetBuffer.Length) - got), ct).ConfigureAwait(false);
+            if (n <= 0)
+            {
+                break;
+            }
+
+            got += n;
+        }
+
+        (_heldAt, _held) = (offset, got);
+        return got;
+    }
+
     // The buffer takes the stated packet size only as far as the file's bytes fill it.
     private ValueTask<int> ReadPacketBytesAsync(long offset, int want, CancellationToken ct) =>
         _packetBuffer.Length >= want ? _input.ReadAsync(offset, _packetBuffer.AsMemory(0, want), ct) : GrowPacketBytesAsync(offset, want, ct);
@@ -258,7 +298,7 @@ internal sealed class AsfReader
             }
 
             int want = (int)Math.Min(_packetSize, _dataEnd - offset);
-            int got = await ReadPacketBytesAsync(offset, want, ct).ConfigureAwait(false);
+            int got = await ReadNextPacketAsync(offset, want, ct).ConfigureAwait(false);
             if (got < 4)
             {
                 if (got > 0)
