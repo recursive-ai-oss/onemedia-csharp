@@ -1588,6 +1588,20 @@ internal sealed class MatroskaReader
             return MediaTime.Unknown;
         }
 
+        // A position that names no Cluster would leave the reader inside one, reading nothing: such an index is not used at all.
+        if (_cueTrack >= 0)
+        {
+            _in.SeekTo(_seekPositions[index]);
+            ElementHeader at = await PeekHeaderAsync(ct).ConfigureAwait(false);
+            if (at.Status != HeaderStatus.Ok || at.Id != MatroskaIds.Cluster)
+            {
+                _defects.Add(DefectKind.Inconsistent, DefectSeverity.Warning, _seekPositions[index], "A Cue points at something that is not a Cluster; seek points come from the Clusters instead.");
+                _cueTrack = -1;
+                await WalkClustersAsync(ct).ConfigureAwait(false);
+                return await SeekAsync(target, mode, ct).ConfigureAwait(false);
+            }
+        }
+
         if (mode == SeekMode.PreviousKeyframe)
         {
             index = await LandAsync(index, target, ct).ConfigureAwait(false);

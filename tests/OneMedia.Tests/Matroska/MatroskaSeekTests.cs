@@ -100,4 +100,12 @@ public class MatroskaSeekTests
         // Cues name every second Cluster, so reading starts two back and runs through that packet.
         Assert.True(heard <= 768, $"sound from {heard}");
     }
+
+    [Fact]
+    public void ACueThatPointsInsideAClusterIsLeftAside()
+    {
+        (long picture, bool key, long? heard) = Seek(Film(Cued, cueShift: 3), 1000);
+        Assert.Equal((800L, true), (picture, key));
+        Assert.True(heard <= 1000);
+    }
 }
