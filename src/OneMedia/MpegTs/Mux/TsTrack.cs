@@ -259,8 +259,14 @@ internal static class TsTrackPlanner
         };
     }
 
+    // The descriptors hold three letters: of a tag such as "pt-BR" the language's code is written, and the rest of the tag is not.
     private static string? Iso639(string? language)
     {
+        if (language is not { Length: 3 } && LanguageTags.TryParse(language, out string? code))
+        {
+            language = code;
+        }
+
         if (language is { Length: 3 } l && l != "und" && l != "mis" && l != "zxx")
         {
             foreach (char c in l)

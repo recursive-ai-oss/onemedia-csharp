@@ -51,7 +51,7 @@ CodecID and CodecPrivate come from the neutral track and the codec layer:
 | A track read from Matroska | its own CodecID (`CodecTag`) | its CodecPrivate unchanged; `CodecDelay` restated; BitDepth kept |
 | `bitmapinfoheader` / `waveformatex` (from Matroska VFW/ACM or AVI) | `V_MS/VFW/FOURCC` / `A_MS/ACM` | the structure |
 
-Also written: track number (index + 1), UID, flags (`FlagDefault` only when not default, forced, hearing/visual impaired, original, commentary, enabled), name, language (`Language` for three lowercase letters, otherwise `und` plus `LanguageBCP47`), pixel size, display size from the pixel aspect ratio, `Colour` (matrix, transfer, primaries, range) when the codec headers state it, channels, sampling frequency, bit depth for FLAC, PCM wrappers and tracks read from Matroska.
+Also written: track number (index + 1), UID, flags (`FlagDefault` only when not default, forced, hearing/visual impaired, original, commentary, enabled), name, language (`Language` for three lowercase letters, otherwise `LanguageBCP47`, with the three-letter code of the tag in `Language`, or `und` when it has none), pixel size, display size from the pixel aspect ratio, `Colour` (matrix, transfer, primaries, range) when the codec headers or the source container state it, channels, sampling frequency, bit depth for FLAC, PCM wrappers and tracks read from Matroska.
 
 **WebM** (`MatroskaProfile.WebM`) takes VP8, VP9, AV1, Vorbis and Opus; any other track is refused with `MuxRefusalReason.UnsupportedCodec` naming the CodecID. mkvalidator 0.6.0, the validator used here, rejects `SegmentUUID` and the whole `Colour` element in its webm profile (the WebM guidelines list `Colour`), so the WebM profile leaves both out.
 

@@ -75,4 +75,47 @@ public class RemuxLanguageTests
         (_, string? language, string header, bool extended) = Remux(Mkv("por"), ".mkv", RemuxFormat.Mp4);
         Assert.Equal(("por", "por", false), (language, header, extended));
     }
+
+    private static T RemuxAudio<T>(string tag, string extension, RemuxFormat target, Func<string, T> read)
+    {
+        // AAC LC, 44.1 kHz, stereo.
+        byte[] esds = Full("esds", 0, 0, [3, 0x19, 0, 1, 0, 4, 0x11, 0x40, 0x15, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 5, 2, 0x12, 0x10, 6, 1, 2]);
+        byte[] entry = Box("mp4a", new byte[6], U16(1), new byte[8], U16(2), U16(16), U16(0), U16(0), U32(44100u << 16), esds);
+        TrackSpec audio = new() { Handler = "soun", SampleCount = 3, SampleEntries = entry, ExtraMediaBoxes = Full("elng", 0, 0, Encoding.ASCII.GetBytes(tag + "\0")) };
+        string source = Path.Combine(Path.GetTempPath(), $"language-{Guid.NewGuid():N}.mp4");
+        string output = source + extension;
+        try
+        {
+            File.WriteAllBytes(source, Build([audio], true).ToArray([audio]));
+            Remuxer.Remux(source, output, target);
+            return read(output);
+        }
+        finally
+        {
+            File.Delete(source);
+            File.Delete(output);
+        }
+    }
+
+    [Fact]
+    public void ATransportStreamGetsTheThreeLetterCode()
+    {
+        string? language = RemuxAudio("pt-BR", ".ts", RemuxFormat.MpegTs, output =>
+        {
+            using MediaFile after = Media.Open(output);
+            return after.Tracks[0].Language;
+        });
+        Assert.Equal("por", language);
+    }
+
+    [Fact]
+    public void MatroskaGetsTheThreeLetterCodeBesideTheTag()
+    {
+        (string? code, string? tag) = RemuxAudio("pt-BR", ".mkv", RemuxFormat.Matroska, output =>
+        {
+            using RecursiveAI.OneMedia.Matroska.MatroskaDemuxer after = RecursiveAI.OneMedia.Matroska.MatroskaDemuxer.Open(FileMediaSource.Open(output));
+            return (after.Entries[0].Language, after.Entries[0].LanguageBcp47);
+        });
+        Assert.Equal(("por", "pt-BR"), (code, tag));
+    }
 }

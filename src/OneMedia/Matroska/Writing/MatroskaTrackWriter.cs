@@ -369,7 +369,8 @@ internal static class MatroskaTrackWriter
         }
         else
         {
-            b.String(MatroskaIds.Language, "und");
+            // Readers that know only the older element still get the language.
+            b.String(MatroskaIds.Language, LanguageTags.TryParse(language, out string? code) && code is not null ? code : "und");
             b.String(MatroskaIds.LanguageBcp47, language);
         }
     }
