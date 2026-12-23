@@ -285,7 +285,7 @@ internal sealed class IsoBmffSegmentReader(MediaLimits limits, DefectLog defects
             byte[] p = dref.ReadPayload(4096);
             for (int at = 8; at + 12 <= p.Length;)
             {
-                if ((p[at + 11] & 1) == 0)
+                if (MovieReader.NamesAnotherFile(p.AsSpan(at)))
                 {
                     throw Invalid(DefectKind.Unsupported, dref.Offset, "A track's media data is in another file (an external data reference).");
                 }

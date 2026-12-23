@@ -68,6 +68,9 @@ Presentation time on the edited timeline of a packet is `Pts - Priming + StartTi
 the first edit's start (`Pts + Duration <= media_time`) carries `PacketAttributes.Discard`: it is decoded but never shown. For video in a file
 that is not fragmented, so does any packet no edit presents, past an edit's end or between edits.
 
+A sample entry whose data reference lacks the self-contained flag keeps its media in another file, and its samples are not read (§8.7.2),
+unless that reference is a `url ` entry with no location, which some writers leave unflagged for this file.
+
 `MediaTrack.Duration` is what is presented (the sum of the edit segments, or the gapless tag's frame count); `MediaDuration` is the media
 header's figure. Fragmented files keep the media figure for both.
 

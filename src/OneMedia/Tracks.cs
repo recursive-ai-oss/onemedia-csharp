@@ -194,7 +194,7 @@ public readonly record struct VideoTrackInfo(
     int FrameRateDenominator = 0)
 {
     /// <summary>
-    /// The colour description the container states (the Matroska <c>Colour</c> element), or null. <see cref="MediaTrack.DescribeCodec"/>
+    /// The colour description the container states (the Matroska <c>Colour</c> element or the MP4 <c>colr</c> box), or null. <see cref="MediaTrack.DescribeCodec"/>
     /// reports it when the codec's own configuration signals none.
     /// </summary>
     public Codecs.ColorInfo? Color { get; init; }
@@ -378,7 +378,7 @@ public sealed record MediaTrack
 
         if (Video?.Color is { } color && p?.Color.IsSignalled != true)
         {
-            p = (p ?? new CodecParameters { Codec = Codec }) with { Color = color };
+            p = (p ?? new CodecParameters { Codec = Codec }) with { Color = color with { FullRange = color.FullRange || p?.Color.FullRange == true } };
         }
 
         if (p is null)

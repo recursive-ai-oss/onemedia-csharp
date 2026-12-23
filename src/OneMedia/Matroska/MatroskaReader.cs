@@ -715,7 +715,6 @@ internal sealed class MatroskaReader
 
     private static int Clamp(long value) => (int)Math.Clamp(value, 0, int.MaxValue);
 
-    // RFC 9559 §5.1.4.1.28.14-.16: the display size over the pixel size gives the pixel aspect ratio (a DisplayUnit of 3 is the display aspect ratio).
     // RFC 9559 §5.1.4.1.28.16: a description exists when a code or the range says something.
     private static ColorInfo? ColorOf(MatroskaColour? c)
     {
@@ -730,6 +729,7 @@ internal sealed class MatroskaReader
         return primaries == 2 && transfer == 2 && matrix == 2 && c.Range is not (1 or 2) ? null : new ColorInfo(true, primaries, transfer, matrix, c.Range == 2);
     }
 
+    // RFC 9559 §5.1.4.1.28.14-.16: the display size over the pixel size gives the pixel aspect ratio (a DisplayUnit of 3 is the display aspect ratio).
     private static (int, int) PixelAspect(MatroskaVideo v)
     {
         if (v.DisplayWidth > 0 && v.DisplayHeight > 0 && v.PixelWidth > 0 && v.PixelHeight > 0 && v.DisplayUnit is 0 or 3)

@@ -8,6 +8,7 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 - `MediaTrack.MediaDuration`: the length of the stored media, before edit lists and gapless trimming.
 - Matroska and WebM `Colour`: the whole element, HDR metadata included, as `MatroskaTrackEntry.Video.Colour`; its colour codes and range as `VideoTrackInfo.Color`, which `MediaTrack.DescribeCodec()` reports when the codec's configuration signals none (it then returns a description where it returned null). Remuxing to Matroska keeps them.
+- MP4 and QuickTime `colr` (`nclx`, `nclc`): its colour codes and range as `VideoTrackInfo.Color`, reported by `MediaTrack.DescribeCodec()` when the codec's configuration signals none.
 - `SegmentParser.LastBlockAdditional`: the BlockAdditional of the current packet, such as the alpha plane of WebM video.
 
 ### Changed
@@ -25,7 +26,7 @@ And for all files:
 
 ### Fixed
 
-- MP4 samples whose data reference says they are in another file are no longer read from this one; the track is reported with an `Unsupported` defect (`isobmff.external-data`) and gives no packets.
+- MP4 samples whose data reference points to another file (not flagged as this one, and not a `url ` entry without a location) are no longer read from this one; the track is reported with an `Unsupported` defect (`isobmff.external-data`) and gives no packets.
 - Seeking a Matroska or WebM file while reading a track that has no Cues (usually the sound, with the video disabled) uses another track's Cues instead of reading every Cluster between.
 - On Windows, reading packets from a file opened with `FileMediaSource` no longer allocates on each read of the file.
 

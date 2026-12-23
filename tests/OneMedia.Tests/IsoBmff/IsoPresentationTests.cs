@@ -35,7 +35,7 @@ public class IsoPresentationTests
     public void MediaKeptInAnotherFileIsReportedAndNotRead()
     {
         TrackSpec here = new() { Id = 1, SampleCount = 3 };
-        TrackSpec elsewhere = new() { Id = 2, Handler = "soun", SampleCount = 3, DataReferenceFlags = 0 };
+        TrackSpec elsewhere = new() { Id = 2, Handler = "soun", SampleCount = 3, DataReferenceFlags = 0, DataReferenceLocation = "other.mp4" };
         byte[] file = Build([here, elsewhere], true).ToArray([here, elsewhere]);
         using MediaFile media = MediaFile.Open(new MemoryMediaSource(file));
         Assert.Contains(media.Defects, d => d.Kind == DefectKind.Unsupported && d.Code == "isobmff.external-data");
@@ -47,6 +47,32 @@ public class IsoPresentationTests
         }
 
         Assert.Equal(3, count);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    public void AnUnflaggedReferenceThatNamesNoFileIsThisFile(string? location)
+    {
+        TrackSpec video = new() { SampleCount = 3, DataReferenceFlags = 0, DataReferenceLocation = location };
+        using MediaFile media = Open(video, 120);
+        Assert.DoesNotContain(media.Defects, d => d.Code == "isobmff.external-data");
+        Assert.Equal(3, Packets(media).Count);
+    }
+
+    [Theory]
+    [InlineData("nclx", true)]
+    [InlineData("nclc", false)]
+    public void TheColourBoxDescribesTheTrack(string type, bool fullRange)
+    {
+        byte[] colr = Box("colr", Encoding.ASCII.GetBytes(type), U16(9), U16(16), U16(9), type == "nclx" ? [0x80] : []);
+        byte[] plain = DefaultVideoEntry();
+        byte[] entry = Box("avc1", plain[8..], colr);
+        TrackSpec video = new() { SampleCount = 2, SampleEntries = entry };
+        using MediaFile media = Open(video, 80);
+        RecursiveAI.OneMedia.Codecs.ColorInfo expected = new(true, 9, 16, 9, fullRange);
+        Assert.Equal(expected, media.Tracks[0].Video!.Value.Color);
+        Assert.Equal(expected, media.Tracks[0].DescribeCodec()!.Color);
     }
 
     [Fact]

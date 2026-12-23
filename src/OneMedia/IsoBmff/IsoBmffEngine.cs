@@ -403,7 +403,7 @@ internal sealed class IsoBmffEngine
             }
 
             (int fn, int fd) = FrameRate(t, timescale, duration, tableSource);
-            video = new VideoTrackInfo(w, h, t.Header.RotationDegrees, pn, pd, fn, fd);
+            video = new VideoTrackInfo(w, h, t.Header.RotationDegrees, pn, pd, fn, fd) { Color = ColorOf(entry) };
         }
 
         // Default: the first enabled track of its kind (within its alternate group when it has one); disabled tracks are marked as such.
@@ -440,6 +440,33 @@ internal sealed class IsoBmffEngine
             IsProtected = entry?.IsProtected ?? false,
             DurationIsPartial = movie.IsFragmented && duration.IsKnown,
         };
+    }
+
+    // ISO/IEC 14496-12 §12.1.5: a "colr" box of type nclx holds H.273 codes and a range flag; QuickTime's nclc holds the codes alone. An ICC
+    // profile (another "colr" type) says nothing here.
+    private static ColorInfo? ColorOf(SampleEntry? entry)
+    {
+        foreach (ExtensionBox box in entry?.Extensions ?? [])
+        {
+            ReadOnlySpan<byte> p = box.Payload.Span;
+            if (box.TypeName != "colr" || p.Length < 10)
+            {
+                continue;
+            }
+
+            bool nclx = p.StartsWith("nclx"u8) && p.Length >= 11;
+            if (!nclx && !p.StartsWith("nclc"u8))
+            {
+                continue;
+            }
+
+            // H.273 code points are eight bits; anything else is read as unspecified.
+            static int Code(uint v) => v <= 255 ? (int)v : 2;
+            int primaries = Code(Be.U16(p, 4)), transfer = Code(Be.U16(p, 6)), matrix = Code(Be.U16(p, 8));
+            return !nclx && primaries == 2 && transfer == 2 && matrix == 2 ? null : new ColorInfo(true, primaries, transfer, matrix, nclx && (p[10] & 0x80) != 0);
+        }
+
+        return null;
     }
 
     // The track's average bit rate worked out from its sample size table, read when the property is first used and not before, so opening a file

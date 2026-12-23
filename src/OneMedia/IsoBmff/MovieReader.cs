@@ -253,7 +253,7 @@ public static class MovieReader
         List<bool> external = [];
         for (int at = 8; at + 12 <= p.Length;)
         {
-            external.Add((p[at + 11] & 1) == 0);
+            external.Add(NamesAnotherFile(p.AsSpan(at)));
             uint size = Be.U32(p, at);
             if (size < 12 || size > p.Length - at)
             {
@@ -274,6 +274,19 @@ public static class MovieReader
         }
 
         return result;
+    }
+
+    // §8.7.2: flag 1 says the media is in this file. Some writers forget it, so a "url " entry that names no location is read as this file
+    // too; one that names a location, and every other kind of entry without the flag, is elsewhere. The span starts at the entry's header.
+    internal static bool NamesAnotherFile(ReadOnlySpan<byte> entry)
+    {
+        if ((entry[11] & 1) != 0)
+        {
+            return false;
+        }
+
+        int size = (int)Math.Min(Be.U32(entry, 0), (uint)entry.Length);
+        return !entry.Slice(4, 4).SequenceEqual("url "u8) || (size > 12 && entry[12] != 0);
     }
 
     private static string ReadHandlerName(byte[] p)
