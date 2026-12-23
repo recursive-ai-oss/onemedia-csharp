@@ -212,6 +212,7 @@ internal sealed class TtmlFormat : SubtitleFormat
         private readonly SubtitleSource _src;
         private readonly Node _root;
         private readonly Dictionary<string, Node> _styles = [];
+        private readonly Dictionary<(Node Style, int Depth), StyleBag> _inherited = [];
         private readonly Dictionary<string, string> _agents = [];
         private readonly List<SubtitleCue> _cues = [];
         private int _frameRate = 30;
@@ -466,7 +467,12 @@ internal sealed class TtmlFormat : SubtitleFormat
                 {
                     if (_styles.TryGetValue(id, out Node? target) && !ReferenceEquals(target, n))
                     {
-                        StyleBag inherited = Resolve(target, depth + 1);
+                        // Styles can name each other many times over: what each gives at a depth is worked out once.
+                        if (!_inherited.TryGetValue((target, depth + 1), out StyleBag? inherited))
+                        {
+                            _inherited[(target, depth + 1)] = inherited = Resolve(target, depth + 1);
+                        }
+
                         bag.Text = Merge(bag.Text, inherited.Text);
                         bag.Align = inherited.Align != SubtitleAlign.Unspecified ? inherited.Align : bag.Align;
                         bag.VAlign = inherited.VAlign != SubtitleVerticalAlign.Unspecified ? inherited.VAlign : bag.VAlign;

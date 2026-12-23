@@ -13,6 +13,7 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 - MP4: reading and seeking take time, and give packets, in proportion to the bytes that are there, whatever counts and sizes the file states.
 - Seeking in MP4, ASF/WMV, MPEG-TS, MPEG-PS files with far-apart keyframes no longer reads the file or its tables over and over.
 - AVI: an OpenDML index listed twice is read once.
+- TTML: styles that name one another many times over are read promptly; a small file could take practically forever.
 - MP4: a track whose sample tables end before its sample count is read as far as they go; it gave no packets.
 - ASF/WMV/WMA from a forward-only source (a stream that cannot seek): a file whose packets differ in size no longer ends early, with no error, or with packets reported as damaged.
 

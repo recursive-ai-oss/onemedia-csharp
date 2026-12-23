@@ -45,6 +45,21 @@ public class SubtitleFormatTests
     }
 
     [Fact]
+    public void TtmlStylesThatNameEachOtherManyTimesAreWorkedOutOnce()
+    {
+        // Twelve styles, each naming the next a hundred times.
+        string styles = string.Concat(Enumerable.Range(0, 12).Select(i =>
+            $"<style xml:id=\"s{i}\" style=\"{string.Join(' ', Enumerable.Repeat($"s{i + 1}", 100))}\"/>")) + "<style xml:id=\"s12\" tts:fontStyle=\"italic\"/>";
+        string xml = "<tt xmlns=\"http://www.w3.org/ns/ttml\" xmlns:tts=\"http://www.w3.org/ns/ttml#styling\"><head><styling>" + styles
+            + "</styling></head><body><div><p begin=\"0s\" end=\"1s\"><span style=\"s6\">text</span></p></div></body></tt>";
+
+        SubtitleDocument doc = SubtitleFormats.Ttml.Read(System.Text.Encoding.UTF8.GetBytes(xml));
+
+        Assert.True(doc.Styles.Single(s => s.Name == "s6").Text.Italic);
+        Assert.Single(doc.Cues);
+    }
+
+    [Fact]
     public void TtmlIsSniffedAndRead()
     {
         byte[] input = Bytes("sample.ttml");
