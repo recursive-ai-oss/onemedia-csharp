@@ -1,4 +1,5 @@
 using RecursiveAI.OneMedia.Metadata;
+using RecursiveAI.OneMedia.Input;
 
 namespace RecursiveAI.OneMedia.AudioStreams;
 
@@ -59,11 +60,16 @@ internal sealed class WindowedSource(IAsyncMediaSource inner) : IMediaSource
             return;
         }
 
-        byte[] buffer = new byte[want];
+        byte[] buffer = new byte[Math.Min(want, DeclaredRead.Step)];
         int got = 0;
         while (got < want)
         {
-            int n = await inner.ReadAsync(offset + got, buffer.AsMemory(got, want - got), cancellationToken).ConfigureAwait(false);
+            if (got == buffer.Length)
+            {
+                Array.Resize(ref buffer, DeclaredRead.Next(got, want, 0));
+            }
+
+            int n = await inner.ReadAsync(offset + got, buffer.AsMemory(got), cancellationToken).ConfigureAwait(false);
             if (n <= 0)
             {
                 break;

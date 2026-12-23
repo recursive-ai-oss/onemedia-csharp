@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using RecursiveAI.OneMedia.Input;
 
 namespace RecursiveAI.OneMedia.Riff;
 
@@ -76,8 +77,8 @@ public static class WaveChunkReader
                 }
 
                 limits.CheckTag(c.PayloadSize, c.Offset);
-                byte[] b = new byte[c.PayloadSize];
-                if (source.Read(c.Payload.Offset, b) < b.Length)
+                byte[] b = source.ReadDeclared(c.Payload.Offset, c.PayloadSize, out int got);
+                if (got < c.PayloadSize)
                 {
                     continue;
                 }
@@ -147,8 +148,8 @@ public static class WaveChunkReader
         }
 
         limits.CheckTag(chunk.PayloadSize, chunk.Offset);
-        byte[] b = new byte[chunk.PayloadSize];
-        if (source.Read(chunk.Payload.Offset, b) < b.Length)
+        byte[] b = source.ReadDeclared(chunk.Payload.Offset, chunk.PayloadSize, out int got);
+        if (got < chunk.PayloadSize)
         {
             return null;
         }

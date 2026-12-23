@@ -1,4 +1,5 @@
 using System.Buffers;
+using RecursiveAI.OneMedia.Input;
 
 namespace RecursiveAI.OneMedia.IsoBmff;
 
@@ -288,8 +289,7 @@ internal static class IsoBmffOpener
         }
 
         int total = FragmentSizing.Check(moovHeader, limits);
-        byte[] bytes = new byte[total];
-        int read = await source.ReadAsync(moovHeader.Offset, bytes, cancellationToken).ConfigureAwait(false);
+        (byte[] bytes, int read) = await source.ReadDeclaredAsync(moovHeader.Offset, total, cancellationToken).ConfigureAwait(false);
         if (read < total)
         {
             defects.Add(DefectKind.Truncated, DefectSeverity.Error, moovHeader.Offset + read, "The source ends inside the movie box.");
@@ -382,8 +382,7 @@ internal static class IsoBmffOpener
 
             if (h.Type == BoxTypes.Sidx && h.PayloadSize <= limits.MaxTagBytes)
             {
-                byte[] p = new byte[h.PayloadSize];
-                int n = source.Read(h.PayloadOffset, p, cancellationToken);
+                byte[] p = source.ReadDeclared(h.PayloadOffset, h.PayloadSize, out int n, cancellationToken);
                 if (SegmentIndexBox.TryParse(p.AsSpan(0, n), h.Offset, h.End, out SegmentIndexBox? box))
                 {
                     found.Add(box!);
@@ -410,8 +409,7 @@ internal static class IsoBmffOpener
 
             if (h.Type == BoxTypes.Sidx && h.PayloadSize <= limits.MaxTagBytes)
             {
-                byte[] p = new byte[h.PayloadSize];
-                int got = await source.ReadAsync(h.PayloadOffset, p, cancellationToken).ConfigureAwait(false);
+                (byte[] p, int got) = await source.ReadDeclaredAsync(h.PayloadOffset, h.PayloadSize, cancellationToken).ConfigureAwait(false);
                 if (SegmentIndexBox.TryParse(p.AsSpan(0, got), h.Offset, h.End, out SegmentIndexBox? box))
                 {
                     found.Add(box!);

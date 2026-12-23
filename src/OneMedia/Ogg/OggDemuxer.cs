@@ -90,8 +90,7 @@ internal sealed class OggEngine : ISequentialEngine
         Id3Prefix = new ByteRange(0, size);
         if (size <= _limits.MaxTagBytes)
         {
-            byte[] bytes = new byte[size];
-            int got = await _input.ReadAsync(bytes, ct).ConfigureAwait(false);
+            (byte[] bytes, int got) = await DeclaredRead.GrowingAsync((_, into) => _input.ReadAsync(into, ct), [], (int)size).ConfigureAwait(false);
             _id3Bytes = bytes.AsMemory(0, got);
             return;
         }

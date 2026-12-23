@@ -329,9 +329,15 @@ public sealed class FlacDemuxer : IDemuxer, IMetadataProvider
             if (size <= _limits.MaxTagBytes)
             {
                 // The tag is kept so that it can be handed out as a binary tag without reading the source again.
-                byte[] tag = new byte[size];
+                byte[] tag = new byte[Math.Min(size, DeclaredRead.Step)];
                 hdr[..10].CopyTo(tag);
                 int got = Take(tag.AsSpan(10), ct);
+                while (10 + got == tag.Length && tag.Length < size)
+                {
+                    Array.Resize(ref tag, DeclaredRead.Next(tag.Length, (int)size, 0));
+                    got += Take(tag.AsSpan(10 + got), ct);
+                }
+
                 _id3Bytes = tag.AsMemory(0, 10 + got);
             }
             else
@@ -405,12 +411,20 @@ public sealed class FlacDemuxer : IDemuxer, IMetadataProvider
 
             if (take > 0)
             {
-                if (body.Length < take)
+                int got = 0;
+                int end;
+                do
                 {
-                    body = new byte[take];
-                }
+                    end = DeclaredRead.Next(got, (int)take, body.Length);
+                    if (body.Length < end)
+                    {
+                        Array.Resize(ref body, end);
+                    }
 
-                int got = Take(body.AsSpan(0, (int)take), ct);
+                    got += Take(body.AsSpan(got, end - got), ct);
+                }
+                while (got == end && got < take);
+
                 if (got < take)
                 {
                     Defects.Add(DefectKind.Truncated, DefectSeverity.Error, at, $"The data ends inside metadata block type {type}.", "flac.truncated");

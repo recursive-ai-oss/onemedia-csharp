@@ -1,3 +1,5 @@
+using RecursiveAI.OneMedia.Input;
+
 namespace RecursiveAI.OneMedia.Streaming.Sources;
 
 /// <summary>
@@ -46,8 +48,12 @@ public sealed class PresentationFormat : IMediaFormat
             throw new MediaLimitExceededException("MaxTagBytes", options.Limits.MaxTagBytes, length, 0);
         }
 
-        byte[] bytes = new byte[length];
-        await source.ReadExactlyAsync(0, bytes, cancellationToken).ConfigureAwait(false);
+        (byte[] bytes, int got) = await source.ReadDeclaredAsync(0, length, cancellationToken).ConfigureAwait(false);
+        if (got < length)
+        {
+            throw MediaSourceExtensions.Truncated(0, (int)length);
+        }
+
         return await PresentationDemuxer.CreateAsync(location, resolver, bytes, new PresentationOptions(), options, cancellationToken).ConfigureAwait(false);
     }
 
@@ -71,8 +77,12 @@ public sealed class PresentationFormat : IMediaFormat
             throw new MediaLimitExceededException("MaxTagBytes", limits.MaxTagBytes, length, 0);
         }
 
-        byte[] bytes = new byte[length];
-        source.ReadExactly(0, bytes, cancellationToken);
+        byte[] bytes = source.ReadDeclared(0, length, out int got, cancellationToken);
+        if (got < length)
+        {
+            throw MediaSourceExtensions.Truncated(0, (int)length);
+        }
+
         return bytes;
     }
 }

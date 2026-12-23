@@ -207,8 +207,32 @@ public static class Vp9Superframe
     /// <param name="frameSizes">Receives the frame sizes; must hold at least <see cref="MaxFrames"/> entries to receive them all.</param>
     /// <param name="frameCount">The number of frames found (up to the length of <paramref name="frameSizes"/>); 1 and nothing written for a packet without an index.</param>
     /// <returns>True when an index was found and is consistent with the packet size (frame sizes sum to the data before the index).</returns>
-    public static bool TryRead(ReadOnlySpan<byte> packet, Span<int> frameSizes, out int frameCount)
+    public static bool TryRead(ReadOnlySpan<byte> packet, Span<int> frameSizes, out int frameCount) => Read(packet, frameSizes, out frameCount, out _);
+
+    /// <summary>
+    /// Like <see cref="TryRead(ReadOnlySpan{byte}, Span{int}, out int)"/>, telling a damaged index from none. An index is there when the
+    /// marker byte ends the packet and also starts it (Annex B.4); it is damaged when it names an empty frame or more bytes than precede it.
+    /// </summary>
+    /// <param name="packet">The packet.</param>
+    /// <param name="frameSizes">Receives the frame sizes; its contents mean nothing when the method returns false.</param>
+    /// <param name="frameCount">The number of frames found; 1 when the method returns false.</param>
+    /// <param name="damaged">True when the packet carries an index that cannot be followed.</param>
+    /// <returns>True when an index was found and every frame it names has bytes.</returns>
+    public static bool TryRead(ReadOnlySpan<byte> packet, Span<int> frameSizes, out int frameCount, out bool damaged)
     {
+        bool found = Read(packet, frameSizes, out frameCount, out damaged);
+        if (damaged)
+        {
+            frameCount = 1;
+            return false;
+        }
+
+        return found;
+    }
+
+    private static bool Read(ReadOnlySpan<byte> packet, Span<int> frameSizes, out int frameCount, out bool damaged)
+    {
+        damaged = false;
         frameCount = 1;
         if (packet.Length == 0)
         {
@@ -240,6 +264,7 @@ public static class Vp9Superframe
             }
 
             total += size;
+            damaged |= size == 0;
             if (i < frameSizes.Length)
             {
                 frameSizes[i] = (int)Math.Min(size, int.MaxValue);
@@ -248,6 +273,7 @@ public static class Vp9Superframe
 
         if (total > packet.Length - indexSize)
         {
+            damaged = true;
             return false;
         }
 

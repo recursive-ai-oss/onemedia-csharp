@@ -2,6 +2,7 @@ using System.Linq;
 using RecursiveAI.OneMedia.Riff;
 using RecursiveAI.OneMedia.Tags;
 using RecursiveAI.OneMedia.Writing;
+using RecursiveAI.OneMedia.Input;
 
 namespace RecursiveAI.OneMedia.Remuxing;
 
@@ -65,8 +66,12 @@ internal static class WavRemux
                 continue;
             }
 
-            byte[] payload = new byte[c.PayloadSize];
-            source.ReadExactly(c.Payload.Offset, payload, cancellationToken);
+            byte[] payload = source.ReadDeclared(c.Payload.Offset, c.PayloadSize, out int got, cancellationToken);
+            if (got < c.PayloadSize)
+            {
+                throw MediaSourceExtensions.Truncated(c.Payload.Offset, (int)c.PayloadSize);
+            }
+
             chunks.Add(new WavChunk(c.Id, payload));
             string? system = c.Id switch
             {

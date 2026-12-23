@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using RecursiveAI.OneMedia.Input;
 
 namespace RecursiveAI.OneMedia.IsoBmff;
 
@@ -29,8 +30,7 @@ internal sealed class SeekableFragmentLoader(IMediaSource source, MediaLimits li
             if (h.Type == BoxTypes.Moof)
             {
                 int total = FragmentSizing.Check(h, limits);
-                byte[] buffer = into.RentBuffer(total);
-                if (source.Read(h.Offset, buffer.AsSpan(0, total), cancellationToken) < total)
+                if (!into.Load(source, h.Offset, total, cancellationToken))
                 {
                     defects.Add(DefectKind.Truncated, DefectSeverity.Error, h.Offset, "The source ends inside a movie fragment header box.");
                     return FragmentLocation.None;
@@ -63,8 +63,7 @@ internal sealed class AsyncFragmentLoader(IAsyncMediaSource source, MediaLimits 
             if (h.Type == BoxTypes.Moof)
             {
                 int total = FragmentSizing.Check(h, limits);
-                byte[] buffer = into.RentBuffer(total);
-                if (await source.ReadAsync(h.Offset, buffer.AsMemory(0, total), cancellationToken).ConfigureAwait(false) < total)
+                if (!await into.LoadAsync(source, h.Offset, total, cancellationToken).ConfigureAwait(false))
                 {
                     defects.Add(DefectKind.Truncated, DefectSeverity.Error, h.Offset, "The source ends inside a movie fragment header box.");
                     return FragmentLocation.None;

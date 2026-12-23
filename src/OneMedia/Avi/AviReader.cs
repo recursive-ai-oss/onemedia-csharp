@@ -4,6 +4,7 @@ using System.Numerics;
 using RecursiveAI.OneMedia.Codecs;
 using RecursiveAI.OneMedia.IsoBmff;
 using RecursiveAI.OneMedia.Riff;
+using RecursiveAI.OneMedia.Input;
 
 namespace RecursiveAI.OneMedia.Avi;
 
@@ -413,8 +414,15 @@ internal sealed class AviReader : IDisposable
             }
             else
             {
-                byte[] data = new byte[padded];
-                if (_input.Read(data) < padded)
+                byte[] data = new byte[Math.Min(padded, DeclaredRead.Step)];
+                int have = _input.Read(data);
+                while (have == data.Length && have < padded)
+                {
+                    Array.Resize(ref data, DeclaredRead.Next(have, (int)padded, 0));
+                    have += _input.Read(data.AsSpan(have));
+                }
+
+                if (have < padded)
                 {
                     throw new MediaFormatException("The file ends inside a header chunk.") { Offset = position };
                 }
@@ -618,18 +626,29 @@ internal sealed class AviReader : IDisposable
     {
         _limits.CheckPacket(chunk.Size, chunk.Offset);
         int n = (int)chunk.Size;
-        if (_packet.Length < n)
+        _input.Seek(chunk.Offset + 8);
+        int got = 0;
+        int end;
+        do
         {
-            if (_packet.Length > 0)
+            // The chunk's size is only what it states: the buffer grows past a first step as bytes arrive.
+            end = DeclaredRead.Next(got, n, _packet.Length);
+            if (_packet.Length < end)
             {
-                ArrayPool<byte>.Shared.Return(_packet);
+                byte[] grown = ArrayPool<byte>.Shared.Rent(Math.Max(end, 4096));
+                _packet.AsSpan(0, got).CopyTo(grown);
+                if (_packet.Length > 0)
+                {
+                    ArrayPool<byte>.Shared.Return(_packet);
+                }
+
+                _packet = grown;
             }
 
-            _packet = ArrayPool<byte>.Shared.Rent(Math.Max(n, 4096));
+            got += _input.Read(_packet.AsSpan(got, end - got));
         }
+        while (got == end && got < n);
 
-        _input.Seek(chunk.Offset + 8);
-        int got = _input.Read(_packet.AsSpan(0, n));
         size = got;
         complete = got == n && chunk.Declared == 0;
         _pos = chunk.Offset + 8 + chunk.Size + (chunk.Size & 1);

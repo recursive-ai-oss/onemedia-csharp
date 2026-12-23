@@ -6,6 +6,7 @@ using RecursiveAI.OneMedia.Sniffing;
 using RecursiveAI.OneMedia.Tags;
 using RecursiveAI.OneMedia.Tags.Id3;
 using RecursiveAI.OneMedia.Tags.Riff;
+using RecursiveAI.OneMedia.Input;
 
 namespace RecursiveAI.OneMedia.Aiff;
 
@@ -186,7 +187,7 @@ public sealed class AiffDemuxer : AudioFileDemuxer
 
                     if (c.PayloadSize <= limits.MaxTagBytes)
                     {
-                        media.Read(c.Payload.Offset, new byte[c.PayloadSize], ct);
+                        media.ReadDeclared(c.Payload.Offset, c.PayloadSize, out _, ct);
                     }
 
                     comm ??= c.Id == "COMM" ? c : null;
@@ -199,8 +200,7 @@ public sealed class AiffDemuxer : AudioFileDemuxer
             }
 
             limits.CheckTag(comm.PayloadSize, comm.Offset);
-            byte[] commBytes = new byte[comm.PayloadSize];
-            media.Read(comm.Payload.Offset, commBytes, ct);
+            byte[] commBytes = media.ReadDeclared(comm.Payload.Offset, comm.PayloadSize, out _, ct);
             if (!AiffCommon.TryParse(commBytes, form == "AIFC", out AiffCommon? common) || common is null)
             {
                 throw new MediaFormatException("The 'COMM' chunk is too short.") { Offset = comm.Offset, Kind = DefectKind.InvalidSize };
@@ -347,8 +347,8 @@ public sealed class AiffDemuxer : AudioFileDemuxer
             }
 
             Limits.CheckTag(c.PayloadSize, c.Offset);
-            byte[] b = new byte[c.PayloadSize];
-            if (Source.Read(c.Payload.Offset, b) < 2)
+            byte[] b = Source.ReadDeclared(c.Payload.Offset, c.PayloadSize, out int got);
+            if (got < 2)
             {
                 break;
             }

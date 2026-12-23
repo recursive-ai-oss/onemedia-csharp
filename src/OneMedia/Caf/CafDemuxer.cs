@@ -6,6 +6,7 @@ using RecursiveAI.OneMedia.Riff;
 using RecursiveAI.OneMedia.Sniffing;
 using RecursiveAI.OneMedia.Tags;
 using RecursiveAI.OneMedia.Tags.Riff;
+using RecursiveAI.OneMedia.Input;
 
 namespace RecursiveAI.OneMedia.Caf;
 
@@ -366,7 +367,7 @@ public sealed class CafDemuxer : AudioFileDemuxer
 
                     if (c.PayloadSize <= limits.MaxTagBytes && c.Type != "pakt")
                     {
-                        media.Read(c.Offset + 12, new byte[c.PayloadSize], ct);
+                        media.ReadDeclared(c.Offset + 12, c.PayloadSize, out _, ct);
                     }
                     else if (c.Type == "pakt")
                     {
@@ -378,8 +379,7 @@ public sealed class CafDemuxer : AudioFileDemuxer
                                 throw new UnsupportedMediaException($"The packet table of {c.PayloadSize} bytes is too large to hold for a forward-only source.");
                             }
 
-                            tableBytes = new byte[c.PayloadSize];
-                            media.Read(c.Offset + 12, tableBytes, ct);
+                            tableBytes = media.ReadDeclared(c.Offset + 12, c.PayloadSize, out _, ct);
                         }
                     }
                 }
@@ -464,8 +464,7 @@ public sealed class CafDemuxer : AudioFileDemuxer
             CodecConfiguration config = new(descBytes.AsMemory(0, 32), "desc");
             if (kuki is not null && kuki.PayloadSize <= limits.MaxTagBytes)
             {
-                byte[] cookie = new byte[kuki.PayloadSize];
-                media.Read(kuki.Offset + 12, cookie, ct);
+                byte[] cookie = media.ReadDeclared(kuki.Offset + 12, kuki.PayloadSize, out _, ct);
                 config = new CodecConfiguration(cookie, "kuki");
                 if (codec == CodecId.Aac && EsDescriptor.TryParse(cookie, out EsDescriptor? es) && es is not null && !es.DecoderSpecificInfo.IsEmpty)
                 {

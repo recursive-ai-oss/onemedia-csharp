@@ -264,6 +264,6 @@ public static class MediaSourceExtensions
         }
     }
 
-    private static MediaFormatException Truncated(long offset, int wanted) =>
+    internal static MediaFormatException Truncated(long offset, int wanted) =>
         new($"The data ends before the {wanted} bytes at offset {offset}.") { Offset = offset, Kind = DefectKind.Truncated };
 }

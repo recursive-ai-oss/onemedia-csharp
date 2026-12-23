@@ -1,6 +1,7 @@
 using System.Runtime.CompilerServices;
 using System.Buffers;
 using RecursiveAI.OneMedia.Metadata;
+using RecursiveAI.OneMedia.Input;
 
 namespace RecursiveAI.OneMedia.IsoBmff;
 
@@ -350,8 +351,8 @@ public sealed class IsoBmffDemuxer : IDemuxer, IMetadataProvider
     private bool ReadPayload(in PacketInfo info)
     {
         int size = info.Size;
-        // A forward-only source may end long before the sample does: there the buffer grows past a first step only as bytes arrive.
-        int needed = _source is null ? Math.Min(size, ForwardBoxes.FirstRead) : size;
+        // The source may end long before the sample does: the buffer grows past a first step only as bytes arrive.
+        int needed = Math.Min(size, _source is null ? ForwardBoxes.FirstRead : DeclaredRead.Step);
         if (_buffer.Length < needed)
         {
             GrowBuffer(needed);
@@ -360,11 +361,27 @@ public sealed class IsoBmffDemuxer : IDemuxer, IMetadataProvider
         long offset = info.SourceRange.Offset;
         if (_source is not null)
         {
-            if (_readAhead.Read(_source, offset, _buffer.AsSpan(0, size), _cancellation) == size)
+            int have = 0;
+            int end;
+            do
+            {
+                // A buffer that needs to grow here is already past the first step, so it is not the pooled one.
+                end = DeclaredRead.Next(have, size, _buffer.Length);
+                if (_buffer.Length < end)
+                {
+                    Array.Resize(ref _buffer, end);
+                }
+
+                have += _readAhead.Read(_source, offset + have, _buffer.AsSpan(have, end - have), _cancellation);
+            }
+            while (have == end && have < size);
+
+            if (have == size)
             {
                 return true;
             }
 
+            _engine.EndTrack(info.TrackIndex);
             Defects.Add(DefectKind.Truncated, DefectSeverity.Error, offset, "The source returned fewer bytes than a sample's size.", "isobmff.short-read");
             return false;
         }

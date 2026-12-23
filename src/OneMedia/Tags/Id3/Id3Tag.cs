@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.IO.Compression;
+using RecursiveAI.OneMedia.Input;
 
 namespace RecursiveAI.OneMedia.Tags.Id3;
 
@@ -325,8 +326,7 @@ public sealed class Id3Tag : ITagContainer
         {
             // In 2.2 and 2.3 frame sizes count de-unsynchronised bytes, so the frame boundaries are only known after undoing it for the whole body.
             limits.CheckTag(bodySize, offset);
-            byte[] raw = new byte[bodySize];
-            int got = source.Read(bodyStart, raw);
+            byte[] raw = source.ReadDeclared(bodyStart, bodySize, out int got);
             if (got < raw.Length)
             {
                 defects.Add(DefectKind.Truncated, DefectSeverity.Error, bodyStart + got, "The source ends inside the ID3v2 tag.", "id3.truncated");

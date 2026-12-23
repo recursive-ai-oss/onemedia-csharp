@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using System.Text;
+using RecursiveAI.OneMedia.Input;
 
 namespace RecursiveAI.OneMedia.Riff;
 
@@ -143,8 +144,7 @@ public sealed class ChunkNode : IStructureNode
         }
 
         _context.Limits.CheckAllocation(n, Offset);
-        byte[] data = new byte[n];
-        int got = _context.Source.Read(Offset + HeaderSize, data, cancellationToken);
+        byte[] data = _context.Source.ReadDeclared(Offset + HeaderSize, n, out int got, cancellationToken);
         if (got < n)
         {
             _context.Defects.Add(DefectKind.Truncated, DefectSeverity.Warning, Offset + HeaderSize + got, $"The data of the '{Id}' chunk ends early.", "riff.truncated-data");

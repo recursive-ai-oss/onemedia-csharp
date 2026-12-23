@@ -1,4 +1,5 @@
 using RecursiveAI.OneMedia.Metadata;
+using RecursiveAI.OneMedia.Input;
 
 namespace RecursiveAI.OneMedia.IsoBmff;
 
@@ -138,18 +139,29 @@ public sealed class IsoBmffAsyncDemuxer : IAsyncDemuxer, IMetadataProvider, IAsy
                 }
             }
 
-            if (_buffer.Length < info.Size)
+            int first = Math.Min(info.Size, DeclaredRead.Step);
+            if (_buffer.Length < first)
             {
-                _buffer = new byte[Math.Max(info.Size, Math.Min(_buffer.Length * 2, Array.MaxLength))];
+                _buffer = new byte[Math.Max(first, Math.Min(_buffer.Length * 2, Array.MaxLength))];
             }
 
-            int n = await _source.ReadAsync(info.SourceRange.Offset, _buffer.AsMemory(0, info.Size), cancellationToken).ConfigureAwait(false);
+            int n;
+            if (_buffer.Length >= info.Size)
+            {
+                n = await _source.ReadAsync(info.SourceRange.Offset, _buffer.AsMemory(0, info.Size), cancellationToken).ConfigureAwait(false);
+            }
+            else
+            {
+                (_buffer, n) = await _source.ReadDeclaredAsync(info.SourceRange.Offset, _buffer, info.Size, cancellationToken).ConfigureAwait(false);
+            }
+
             if (n == info.Size)
             {
                 _current = info;
                 return true;
             }
 
+            _engine.EndTrack(info.TrackIndex);
             Defects.Add(DefectKind.Truncated, DefectSeverity.Error, info.SourceRange.Offset, "The source returned fewer bytes than a sample's size.", "isobmff.short-read");
         }
 

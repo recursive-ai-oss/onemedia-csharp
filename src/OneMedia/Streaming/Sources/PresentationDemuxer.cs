@@ -2,6 +2,7 @@ using System.Buffers;
 using RecursiveAI.OneMedia.IsoBmff;
 using System.Text;
 using RecursiveAI.OneMedia.Metadata;
+using RecursiveAI.OneMedia.Input;
 
 namespace RecursiveAI.OneMedia.Streaming.Sources;
 
@@ -38,6 +39,7 @@ public sealed class PresentationDemuxer : IDemuxer, IAsyncDemuxer, IMetadataProv
     private readonly List<Rendition> _renditions = [];
     private readonly List<MediaTrack> _tracks = [];
     private readonly List<(Uri Uri, IAsyncMediaSource Source)> _sources = [];
+    private int _largestSegment; // the longest segment that has really arrived
     private readonly List<bool> _enabled = [];
     private Rendition? _lastReturned;
     private PacketInfo _currentInfo;
@@ -658,10 +660,28 @@ public sealed class PresentationDemuxer : IDemuxer, IAsyncDemuxer, IMetadataProv
         if (length >= 0)
         {
             _limits.CheckSegmentBytes(initLength + length, seg.Offset);
-            buffer = ArrayPool<byte>.Shared.Rent((int)(initLength + length));
+            // The length may be what a source states: past the largest segment seen, the buffer grows only as bytes arrive.
+            buffer = ArrayPool<byte>.Shared.Rent((int)(initLength + Math.Min(length, Math.Max(_largestSegment, DeclaredRead.Step))));
+            got = 0;
             try
             {
-                got = await ReadFullyAsync(src, seg.Offset, buffer.AsMemory(initLength, (int)length), ct).ConfigureAwait(false);
+                int end;
+                do
+                {
+                    end = DeclaredRead.Next(got, (int)length, buffer.Length - initLength);
+                    if (buffer.Length < initLength + end)
+                    {
+                        byte[] bigger = ArrayPool<byte>.Shared.Rent(initLength + end);
+                        buffer.AsSpan(0, initLength + got).CopyTo(bigger);
+                        ArrayPool<byte>.Shared.Return(buffer);
+                        buffer = bigger;
+                    }
+
+                    got += await ReadFullyAsync(src, seg.Offset + got, buffer.AsMemory(initLength + got, end - got), ct).ConfigureAwait(false);
+                }
+                while (got == end && got < length);
+
+                _largestSegment = Math.Max(_largestSegment, got);
             }
             catch
             {
@@ -794,8 +814,7 @@ public sealed class PresentationDemuxer : IDemuxer, IAsyncDemuxer, IMetadataProv
                 throw new MediaLimitExceededException("MaxSegmentBytes", maxBytes, length, offset);
             }
 
-            byte[] exact = new byte[length];
-            int n = await ReadFullyAsync(src, offset, exact, ct).ConfigureAwait(false);
+            (byte[] exact, int n) = await DeclaredRead.GrowingAsync((have, into) => ReadFullyAsync(src, offset + have, into, ct), [], (int)length).ConfigureAwait(false);
             return n == length ? exact : exact.AsSpan(0, n).ToArray();
         }
 

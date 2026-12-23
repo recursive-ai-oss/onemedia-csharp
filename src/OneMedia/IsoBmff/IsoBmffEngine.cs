@@ -2,12 +2,15 @@ using System.Runtime.CompilerServices;
 using System.Globalization;
 using RecursiveAI.OneMedia.Codecs;
 using RecursiveAI.OneMedia.Codecs.Aac;
+using RecursiveAI.OneMedia.Input;
 
 namespace RecursiveAI.OneMedia.IsoBmff;
 
 /// <summary>Per-track reading state shared by the demuxers.</summary>
 internal sealed class TrackState
 {
+    public int Unreadable; // samples in a row that could not be delivered
+
     public required IsoTrack Track { get; init; }
 
     public required MediaTrack Info { get; init; }
@@ -937,9 +940,26 @@ internal sealed class IsoBmffEngine
             LastDescriptionIndex = sample.DescriptionIndex;
             if (Describe(best, offset, size, sample.Dts, sample.CompositionOffset, duration, sample.IsSync, sample.IsDisposable, out info))
             {
+                best.Unreadable = 0;
                 return true;
             }
+
+            // A table can list hundreds of millions of samples, and a count checked against an untrue length does not stop them.
+            if (++best.Unreadable > 1 << 20)
+            {
+                cursor.SeekToSample(long.MaxValue);
+            }
         }
+    }
+
+    /// <summary>
+    /// A sample of this track could not be read whole: the source ends here, whatever length it states, and the samples the tables or the
+    /// fragment in memory list after it are not there either. A seek positions the tables again.
+    /// </summary>
+    public void EndTrack(int trackIndex)
+    {
+        States[trackIndex].Cursor?.SeekToSample(long.MaxValue);
+        Fragment.EndTrack(trackIndex);
     }
 
     /// <summary>Takes the next sample from the movie fragment in memory.</summary>

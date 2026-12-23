@@ -4,6 +4,7 @@ using RecursiveAI.OneMedia.Metadata;
 using RecursiveAI.OneMedia.Tags;
 using RecursiveAI.OneMedia.Tags.Asf;
 using RecursiveAI.OneMedia.Tags.Id3;
+using RecursiveAI.OneMedia.Input;
 
 namespace RecursiveAI.OneMedia.Asf;
 
@@ -240,9 +241,8 @@ public sealed class AsfAsyncDemuxer : IAsyncDemuxer, IAsyncMetadataProvider
                 continue;
             }
 
-            byte[] bytes = new byte[r.Length];
-            int got = await _ranged.ReadAsync(r.Offset, bytes, cancellationToken).ConfigureAwait(false);
-            sparse.Add(r.Offset, got == bytes.Length ? bytes : bytes[..got]);
+            (byte[] bytes, int got) = await _ranged.ReadDeclaredAsync(r.Offset, r.Length, cancellationToken).ConfigureAwait(false);
+            sparse.Add(r.Offset, got == r.Length ? bytes : bytes[..got]);
         }
 
         return AsfMetadataReader.Read(sparse, _reader.Header, _reader.Tracks, _reader.Duration, _limits, Defects, cancellationToken);

@@ -1,3 +1,5 @@
+using RecursiveAI.OneMedia.Input;
+
 namespace RecursiveAI.OneMedia.IsoBmff;
 
 /// <summary>One reference of a segment index box (ISO/IEC 14496-12 §8.16.3).</summary>
@@ -352,8 +354,8 @@ internal sealed class FragmentIndex
             return null;
         }
 
-        byte[] bytes = new byte[size];
-        return source.Read(offset, bytes, cancellationToken) == size && MovieFragmentRandomAccessBox.TryParse(bytes, offset, limits, out MovieFragmentRandomAccessBox? r) ? r : null;
+        byte[] bytes = source.ReadDeclared(offset, size, out int got, cancellationToken);
+        return got == size && MovieFragmentRandomAccessBox.TryParse(bytes, offset, limits, out MovieFragmentRandomAccessBox? r) ? r : null;
     }
 
     /// <summary>Asynchronous twin of <see cref="ReadRandomAccess"/>.</summary>
@@ -373,7 +375,7 @@ internal sealed class FragmentIndex
             return null;
         }
 
-        byte[] bytes = new byte[size];
-        return await source.ReadAsync(offset, bytes, cancellationToken).ConfigureAwait(false) == size && MovieFragmentRandomAccessBox.TryParse(bytes, offset, limits, out MovieFragmentRandomAccessBox? r) ? r : null;
+        (byte[] bytes, int got) = await source.ReadDeclaredAsync(offset, size, cancellationToken).ConfigureAwait(false);
+        return got == size && MovieFragmentRandomAccessBox.TryParse(bytes, offset, limits, out MovieFragmentRandomAccessBox? r) ? r : null;
     }
 }

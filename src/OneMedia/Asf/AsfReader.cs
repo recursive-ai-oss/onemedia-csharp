@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using RecursiveAI.OneMedia.Input;
 
 namespace RecursiveAI.OneMedia.Asf;
 
@@ -22,6 +23,19 @@ internal sealed class AsfReader
     private StreamState[] _streams = [];
     private bool[] _enabled = [];
     private byte[] _packetBuffer = [];
+    private int _packetSize; // the largest packet the header states
+
+    // The buffer takes the stated packet size only as far as the file's bytes fill it.
+    private async ValueTask<int> ReadPacketBytesAsync(long offset, int want, CancellationToken ct)
+    {
+        if (_packetBuffer.Length >= want)
+        {
+            return await _input.ReadAsync(offset, _packetBuffer.AsMemory(0, want), ct).ConfigureAwait(false);
+        }
+
+        (_packetBuffer, int got) = await DeclaredRead.GrowingAsync((have, into) => _input.ReadAsync(offset + have, into, ct), _packetBuffer, want).ConfigureAwait(false);
+        return got;
+    }
     private int _fixedSize;
     private bool _variable;
     private long _nextOffset;
@@ -119,7 +133,8 @@ internal sealed class AsfReader
         _limits.CheckAllocation(max, fp.Range.Offset);
         _fixedSize = (int)min;
         _variable = min != max;
-        _packetBuffer = new byte[max];
+        _packetSize = (int)max;
+        _packetBuffer = new byte[Math.Min(_packetSize, DeclaredRead.Step)];
         _nextOffset = _header.DataStart;
         long count = _header.DataPacketCount != 0 ? _header.DataPacketCount : fp.DataPacketCount;
         if (count > 0 && !fp.IsBroadcast)
@@ -243,8 +258,8 @@ internal sealed class AsfReader
                 return false;
             }
 
-            int want = (int)Math.Min(_packetBuffer.Length, _dataEnd - offset);
-            int got = await _input.ReadAsync(offset, _packetBuffer.AsMemory(0, want), ct).ConfigureAwait(false);
+            int want = (int)Math.Min(_packetSize, _dataEnd - offset);
+            int got = await ReadPacketBytesAsync(offset, want, ct).ConfigureAwait(false);
             if (got < 4)
             {
                 if (got > 0)
@@ -406,12 +421,21 @@ internal sealed class AsfReader
             st.Have = 0;
             st.TimeMs = p.TimeMs;
             st.Key = p.Key;
-            st.Buffer = Rent(st.Size);
+            st.Buffer = Rent(Math.Min(st.Size, DeclaredRead.Step));
         }
         else if (!st.Active || st.ObjectNumber != p.ObjectNumber || st.Have != p.Offset || (long)st.Have + p.DataLength > st.Size)
         {
             _defects.Add(DefectKind.Inconsistent, DefectSeverity.Warning, packetOffset + p.DataStart, $"A fragment of media object {p.ObjectNumber} (stream {p.Stream}) at offset {p.Offset} does not continue the object being assembled; it is dropped.", "asf.orphan-fragment");
             return;
+        }
+
+        if (st.Buffer!.Length < st.Have + p.DataLength)
+        {
+            // A large object grows as its fragments arrive.
+            byte[] grown = Rent(DeclaredRead.Next(st.Have + p.DataLength, st.Size, 0));
+            st.Buffer.AsSpan(0, st.Have).CopyTo(grown);
+            Recycle(st.Buffer);
+            st.Buffer = grown;
         }
 
         Buffer.BlockCopy(_packetBuffer, p.DataStart, st.Buffer!, st.Have, p.DataLength);
@@ -667,8 +691,8 @@ internal sealed class AsfReader
             return false;
         }
 
-        int want = (int)Math.Min(_packetBuffer.Length, _dataEnd - _nextOffset);
-        int got = await _input.ReadAsync(_nextOffset, _packetBuffer.AsMemory(0, want), ct).ConfigureAwait(false);
+        int want = (int)Math.Min(_packetSize, _dataEnd - _nextOffset);
+        int got = await ReadPacketBytesAsync(_nextOffset, want, ct).ConfigureAwait(false);
         if (got < 4 || (got >= 16 && IsTopLevelObject(_packetBuffer.AsSpan(0, 16))))
         {
             return false;
@@ -707,9 +731,11 @@ internal sealed class AsfReader
 
             if (guid == AsfGuids.SimpleIndex && size <= 64 << 20 && size >= 24 + 32)
             {
-                byte[] body = new byte[size - 24];
-                _limits.CheckAllocation(body.Length, at);
-                if (await _input.ReadAsync(at + 24, body, ct).ConfigureAwait(false) == body.Length)
+                int length24 = (int)(size - 24);
+                _limits.CheckAllocation(length24, at);
+                long bodyAt = at + 24;
+                (byte[] body, int got) = await DeclaredRead.GrowingAsync((have, into) => _input.ReadAsync(bodyAt + have, into, ct), [], length24).ConfigureAwait(false);
+                if (got == length24)
                 {
                     long interval = (long)Math.Min(BinaryPrimitives.ReadUInt64LittleEndian(body.AsSpan(16)), long.MaxValue) / 10_000;
                     uint count = BinaryPrimitives.ReadUInt32LittleEndian(body.AsSpan(28));

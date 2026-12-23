@@ -283,7 +283,7 @@ public sealed class FlvDemuxer : IDemuxer, IMetadataProvider
         if (size > _payload.Length)
         {
             _limits.CheckPacket(size, _input.Position);
-            _payload = new byte[Math.Max(size, _payload.Length * 2)];
+            Array.Resize(ref _payload, Math.Max(size, _payload.Length * 2));
         }
 
         return true;
@@ -292,8 +292,17 @@ public sealed class FlvDemuxer : IDemuxer, IMetadataProvider
     // Reads the payload of the tag just read into _payload and the PreviousTagSize after it. False when the data ends inside the tag.
     private bool ReadTagBody(in TagHeader t, CancellationToken ct)
     {
-        EnsurePayload(t.Size);
-        if (_input.Read(_payload.AsSpan(0, t.Size), ct) < t.Size)
+        int have = 0;
+        int end;
+        do
+        {
+            end = DeclaredRead.Next(have, t.Size, _payload.Length);
+            EnsurePayload(end);
+            have += _input.Read(_payload.AsSpan(have, end - have), ct);
+        }
+        while (have == end && have < t.Size);
+
+        if (have < t.Size)
         {
             Defects.Add(DefectKind.Truncated, DefectSeverity.Warning, t.Offset, "The file ends inside a tag; the tag is dropped.", "flv.truncated");
             return false;

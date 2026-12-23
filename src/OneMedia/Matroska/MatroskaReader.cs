@@ -1,6 +1,7 @@
 using RecursiveAI.OneMedia.Codecs;
 using System.Runtime.CompilerServices;
 using System.Buffers.Binary;
+using RecursiveAI.OneMedia.Input;
 
 namespace RecursiveAI.OneMedia.Matroska;
 
@@ -261,12 +262,12 @@ internal sealed class MatroskaReader
             return null;
         }
 
-        // With no length to check the size against (a forward-only source), the array grows past a first step only as bytes arrive.
-        byte[] data = new byte[length < 0 ? Math.Min(h.Size, InitialBlockBuffer) : h.Size];
+        // A length, where there is one, is only what the source states: the array grows past a first step as bytes arrive.
+        byte[] data = new byte[Math.Min(h.Size, length < 0 ? InitialBlockBuffer : DeclaredRead.Step)];
         int n = await _in.ReadAsync(data, ct).ConfigureAwait(false);
         while (n == data.Length && n < h.Size)
         {
-            Array.Resize(ref data, (int)Math.Min(h.Size, data.Length * 2L));
+            Array.Resize(ref data, DeclaredRead.Next(n, (int)h.Size, 0));
             n += await _in.ReadAsync(data.AsMemory(n), ct).ConfigureAwait(false);
         }
 

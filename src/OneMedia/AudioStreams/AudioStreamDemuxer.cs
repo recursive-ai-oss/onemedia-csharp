@@ -1,6 +1,7 @@
 using RecursiveAI.OneMedia.Metadata;
 using RecursiveAI.OneMedia.Tags;
 using RecursiveAI.OneMedia.Tags.Id3;
+using RecursiveAI.OneMedia.Input;
 
 namespace RecursiveAI.OneMedia.AudioStreams;
 
@@ -273,9 +274,21 @@ public abstract class AudioStreamDemuxer : IDemuxer, IMetadataProvider
             _headTags.Add(new ByteRange(offset, total));
             if (!_input.CanSeek && total <= _limits.MaxTagBytes)
             {
-                byte[] bytes = new byte[total];
-                int got = _input.TryTake(bytes) ? bytes.Length : 0;
-                _headTagData.Add(got == bytes.Length ? bytes : []);
+                byte[] bytes = [];
+                int got = 0;
+                while (got < total)
+                {
+                    int end = DeclaredRead.Next(got, (int)total, 0);
+                    Array.Resize(ref bytes, end);
+                    if (!_input.TryTake(bytes.AsSpan(got)))
+                    {
+                        break;
+                    }
+
+                    got = end;
+                }
+
+                _headTagData.Add(got == total ? bytes : []);
             }
             else
             {

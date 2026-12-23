@@ -1,6 +1,7 @@
 using System.Runtime.CompilerServices;
 using System.Buffers.Binary;
 using System.Text;
+using RecursiveAI.OneMedia.Input;
 
 namespace RecursiveAI.OneMedia.IsoBmff;
 
@@ -431,8 +432,7 @@ public sealed class BoxNode : IStructureNode
     {
         long count = Math.Min(PayloadSize, maxBytes);
         _context.Limits.CheckAllocation(count, Offset);
-        byte[] bytes = new byte[count];
-        int n = _context.Source.Read(Header.PayloadOffset, bytes);
+        byte[] bytes = _context.Source.ReadDeclared(Header.PayloadOffset, count, out int n);
         if (n < count)
         {
             _context.Defects.Add(DefectKind.Truncated, DefectSeverity.Error, Header.PayloadOffset + n, $"The source ends inside box '{TypeName}'.");

@@ -2,6 +2,7 @@ using System.Globalization;
 using RecursiveAI.OneMedia.Metadata;
 using RecursiveAI.OneMedia.Tags;
 using RecursiveAI.OneMedia.Tags.Matroska;
+using RecursiveAI.OneMedia.Input;
 
 namespace RecursiveAI.OneMedia.Matroska;
 
@@ -113,13 +114,13 @@ internal static class MatroskaMetadataReader
             // An element's stated size may run past the file: what is allocated follows what the source can give.
             long sourceLength = source.Length;
             long wantedBytes = sourceLength >= 0 ? Math.Min(r.Length, Math.Max(0, sourceLength - r.Offset)) : r.Length;
-            byte[] data = new byte[sourceLength >= 0 ? wantedBytes : Math.Min(wantedBytes, 1 << 20)];
+            byte[] data = new byte[Math.Min(wantedBytes, sourceLength >= 0 ? DeclaredRead.Step : 1 << 20)];
             int got = 0;
             while (got < wantedBytes)
             {
                 if (got == data.Length)
                 {
-                    Array.Resize(ref data, (int)Math.Min(wantedBytes, data.Length * 2L));
+                    Array.Resize(ref data, DeclaredRead.Next(got, (int)wantedBytes, 0));
                 }
 
                 int n = await source.ReadAsync(r.Offset + got, data.AsMemory(got), ct).ConfigureAwait(false);

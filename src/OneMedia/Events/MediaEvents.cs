@@ -2,6 +2,7 @@ using System.Linq;
 using System.Buffers.Binary;
 using RecursiveAI.OneMedia.IsoBmff;
 using RecursiveAI.OneMedia.Tags.Id3;
+using RecursiveAI.OneMedia.Input;
 
 namespace RecursiveAI.OneMedia.TimedEvents;
 
@@ -269,8 +270,10 @@ public static class MediaEvents
             if (header.Type == BoxTypes.Emsg)
             {
                 long size = Math.Min(header.PayloadSize, limits.MaxTagBytes);
-                byte[] payload = size <= window.Length ? window : new byte[size];
-                int n = source.Read(header.PayloadOffset, payload.AsSpan(0, (int)size), cancellationToken);
+                byte[] payload = window;
+                int n = size <= window.Length
+                    ? source.Read(header.PayloadOffset, window.AsSpan(0, (int)size), cancellationToken)
+                    : source.ReadDeclared(header.PayloadOffset, ref payload, (int)size, cancellationToken);
                 if (EventMessageBox.TryParse(payload.AsSpan(0, n), header.Offset, out EventMessageBox? box, defects) && box is not null)
                 {
                     if (box.Version == 1)

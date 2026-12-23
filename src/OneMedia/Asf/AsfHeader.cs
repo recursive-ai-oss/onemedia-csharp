@@ -1,6 +1,7 @@
 using System.Buffers.Binary;
 using RecursiveAI.OneMedia.Matroska;
 using System.Text;
+using RecursiveAI.OneMedia.Input;
 
 namespace RecursiveAI.OneMedia.Asf;
 
@@ -455,10 +456,9 @@ internal static class AsfHeaderParser
             return;
         }
 
-        byte[] bytes = new byte[size];
-        int got = await s.Input.ReadAsync(position, bytes, s.Ct).ConfigureAwait(false);
+        (byte[] bytes, int got) = await DeclaredRead.GrowingAsync((have, into) => s.Input.ReadAsync(position + have, into, s.Ct), [], (int)size).ConfigureAwait(false);
         s.Retained ??= new SparseSource(long.MaxValue);
-        s.Retained.Add(position, got == bytes.Length ? bytes : bytes[..got]);
+        s.Retained.Add(position, got == size ? bytes : bytes[..got]);
     }
 
     private static async ValueTask ReadLanguageListAsync(ParseState s, long bodyStart, long bodyLength)

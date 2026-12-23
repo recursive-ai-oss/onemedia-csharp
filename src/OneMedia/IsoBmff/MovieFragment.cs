@@ -1,3 +1,5 @@
+using RecursiveAI.OneMedia.Input;
+
 namespace RecursiveAI.OneMedia.IsoBmff;
 
 /// <summary>One track run box (§8.8.8) located inside a movie fragment buffer.</summary>
@@ -81,6 +83,17 @@ internal sealed class MovieFragment
     /// <summary>Forgets the loaded fragment, so no samples are produced until the next one is parsed.</summary>
     public void Clear() => _trafCount = 0;
 
+    public void EndTrack(int trackIndex)
+    {
+        for (int i = 0; i < _trafCount; i++)
+        {
+            if (_trafs[i].TrackIndex == trackIndex)
+            {
+                _trafs[i].Active = false;
+            }
+        }
+    }
+
     public byte[] RentBuffer(int length)
     {
         if (_buffer.Length < length)
@@ -92,7 +105,21 @@ internal sealed class MovieFragment
         return _buffer;
     }
 
-    /// <summary>Parses the box now in the buffer (filled through <see cref="RentBuffer"/>) as a <c>moof</c>.</summary>
+    /// <summary>Reads a box of <paramref name="length"/> bytes into the buffer; false when the source ends first.</summary>
+    public bool Load(IMediaSource source, long offset, int length, CancellationToken cancellationToken)
+    {
+        _length = length;
+        return source.ReadDeclared(offset, ref _buffer, length, cancellationToken) == length;
+    }
+
+    public async ValueTask<bool> LoadAsync(IAsyncMediaSource source, long offset, int length, CancellationToken cancellationToken)
+    {
+        _length = length;
+        (_buffer, int got) = await source.ReadDeclaredAsync(offset, _buffer, length, cancellationToken).ConfigureAwait(false);
+        return got == length;
+    }
+
+    /// <summary>Parses the box now in the buffer (filled through <see cref="Load"/> or <see cref="RentBuffer"/>) as a <c>moof</c>.</summary>
     public long Parse(long moofOffset, IReadOnlyList<IsoTrack> tracks, TrackState[] states, DefectLog defects, MediaLimits limits, long allowance)
     {
         _allowance = allowance;

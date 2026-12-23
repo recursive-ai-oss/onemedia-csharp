@@ -6,6 +6,7 @@ using RecursiveAI.OneMedia.Sniffing;
 using RecursiveAI.OneMedia.Tags;
 using RecursiveAI.OneMedia.Tags.Id3;
 using RecursiveAI.OneMedia.Tags.Riff;
+using RecursiveAI.OneMedia.Input;
 
 namespace RecursiveAI.OneMedia.Riff;
 
@@ -132,8 +133,7 @@ public sealed class WavDemuxer : AudioFileDemuxer
                     if (c.PayloadSize <= limits.MaxTagBytes)
                     {
                         // The stream will not come back: keep what the readers will ask for later.
-                        byte[] payload = new byte[c.PayloadSize];
-                        media.Read(c.Payload.Offset, payload, ct);
+                        media.ReadDeclared(c.Payload.Offset, c.PayloadSize, out _, ct);
                     }
 
                     fmt ??= c.Id == "fmt " ? c : null;
@@ -146,8 +146,7 @@ public sealed class WavDemuxer : AudioFileDemuxer
             }
 
             limits.CheckTag(fmt.PayloadSize, fmt.Offset);
-            byte[] fmtBytes = new byte[fmt.PayloadSize];
-            media.Read(fmt.Payload.Offset, fmtBytes, ct);
+            byte[] fmtBytes = media.ReadDeclared(fmt.Payload.Offset, fmt.PayloadSize, out _, ct);
             if (!WaveFormat.TryParse(fmtBytes, out WaveFormat? format) || format is null)
             {
                 throw new MediaFormatException("The 'fmt ' chunk is too short to hold a WAVE format.") { Offset = fmt.Offset, Kind = DefectKind.InvalidSize };

@@ -1,3 +1,5 @@
+using RecursiveAI.OneMedia.Input;
+
 namespace RecursiveAI.OneMedia.Tags;
 
 /// <summary>
@@ -56,8 +58,7 @@ internal sealed class TagWindow
         }
 
         long length = _source.Length;
-        byte[] big = new byte[length >= 0 ? (int)Math.Min(count, Math.Max(0, length - absolute)) : count];
-        int n = _source.Read(absolute, big);
+        byte[] big = _source.ReadDeclared(absolute, length >= 0 ? (int)Math.Min(count, Math.Max(0, length - absolute)) : count, out int n);
         if (n < count)
         {
             Length = Math.Min(Length, relative + n);
