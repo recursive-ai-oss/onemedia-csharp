@@ -15,7 +15,7 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 These values differ from 1.1.0 for MP4-family files that are not fragmented:
 
-- `MediaTrack.Duration` is the presented length. With an edit list it is the sum of the edit segments, leading empty edits included, so it is in the movie timescale's precision; for the audio track an iTunes gapless tag describes, it is the tag's real frame count, plus any leading empty edit. It was the media header's duration, which is now `MediaDuration`. The file's duration follows where the movie header states none.
+- `MediaTrack.Duration` is the presented length. With an edit list it is the sum of the edit segments, leading empty edits included, so it is in the movie timescale's precision; for the audio track an iTunes gapless tag describes, it is the tag's real frame count, plus any leading empty edit. It was the media header's duration, which is now `MediaDuration`. `MediaFile.Duration` follows where the movie header states none, and where a gapless tag shortens a track and the movie header is no longer than that track's samples (a longer video keeps the header's figure).
 - Video samples that no edit presents, past an edit's end or between two edits, carry `PacketAttributes.Discard`, as samples before the first edit already did. Remuxing to Matroska marks them invisible.
 
 And for all files:

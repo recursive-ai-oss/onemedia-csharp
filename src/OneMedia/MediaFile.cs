@@ -506,7 +506,9 @@ public sealed class MediaFile : IDisposable, IAsyncDisposable
     /// <summary>
     /// The duration to present: the container's own figure, unless a track without an edit list is longer than it (a movie header shorter than its
     /// tracks), in which case that track wins, as in other tools (data tracks such as telemetry never win); with no container figure, <see cref="TracksDuration"/>. A track with an edit list never
-    /// overrides the container: its list may repeat or trim media, and the movie header already accounts for it. Both figures stay available as
+    /// overrides the container: its list may repeat or trim media, and the movie header already accounts for it. The exception is a gapless tag
+    /// (<c>iTunSMPB</c>), which the movie header does not know of: when the header is no longer than the samples of the track the tag trims,
+    /// <see cref="TracksDuration"/> wins. Both figures stay available as
     /// <see cref="ContainerDuration"/> and <see cref="TracksDuration"/>.
     /// </summary>
     public MediaTime ExactDuration
@@ -514,6 +516,11 @@ public sealed class MediaFile : IDisposable, IAsyncDisposable
         get
         {
             if (!ContainerDuration.IsKnown)
+            {
+                return TracksDuration;
+            }
+
+            if (ContainerCountsTrimmedSamples())
             {
                 return TracksDuration;
             }
@@ -529,6 +536,47 @@ public sealed class MediaFile : IDisposable, IAsyncDisposable
 
             return best;
         }
+    }
+
+    // Whether the container's figure is that of a gapless-trimmed track before the trim: no longer than its samples or its edits, to one tick
+    // of the container's clock. A figure beyond that comes from something else, which keeps it.
+    private bool ContainerCountsTrimmedSamples()
+    {
+        foreach (MediaTrack t in Container.Tracks)
+        {
+            if (!t.IsGaplessTrimmed || !t.Duration.IsKnown || !t.MediaDuration.IsKnown)
+            {
+                continue;
+            }
+
+            MediaTime untrimmed = t.MediaDuration;
+            if (t.Edit.StartTime.IsKnown)
+            {
+                untrimmed = untrimmed.Add(t.Edit.StartTime, MediaRounding.Ceiling);
+            }
+
+            MediaTime edited = default;
+            foreach (EditSegment e in t.Edit.Edits ?? [])
+            {
+                if (e.Duration.IsKnown && TimeBounds.Allows(edited.Ticks, edited.Timescale))
+                {
+                    edited = edited.Add(e.Duration, MediaRounding.Ceiling);
+                }
+            }
+
+            if (edited > untrimmed)
+            {
+                untrimmed = edited;
+            }
+
+            MediaTime tick = new(1, ContainerDuration.Timescale);
+            if (t.Duration < untrimmed && ContainerDuration <= untrimmed.Add(tick, MediaRounding.Ceiling))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /// <summary>The <see cref="ExactDuration"/> as a <see cref="TimeSpan"/> (rounded to the nearest tick), or null when nothing states one.</summary>

@@ -428,6 +428,7 @@ internal sealed class IsoBmffEngine
             Timescale = timescale,
             Duration = presented,
             MediaDuration = duration,
+            IsGaplessTrimmed = !movie.IsFragmented && gapless.IsKnown,
             BitRate = DeclaredBitRate(entry),
             BitRateSource = movie.IsFragmented ? null : SampleSizeBitRate(t, timescale, duration, tableSource),
             Edit = edit,

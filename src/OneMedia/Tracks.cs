@@ -278,6 +278,9 @@ public sealed record MediaTrack
 
     private readonly MediaTime? _mediaDuration;
 
+    // True when Duration is what a gapless tag says is presented.
+    internal bool IsGaplessTrimmed { get; init; }
+
     /// <summary>Priming, end padding and start placement.</summary>
     public TrackEditInfo Edit { get; init; }
 
