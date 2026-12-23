@@ -288,4 +288,159 @@ public class OverstatedLengthTests
         Assert.True(later.Current.Data.SequenceEqual(expected));
         Assert.False(await later.ReadPacketAsync());
     }
+
+    // Transport and program streams seek by bisecting the length: far past the data the search finds nothing and comes back.
+    [Theory]
+    [InlineData("h264-aac.ts")]
+    [InlineData("mpeg2-mp2.ts")]
+    [InlineData("mpeg1-mp2.mpg")]
+    [InlineData("mpeg2-mp2.vob")]
+    public void SeekingATransportOrProgramStreamEndsWhereTheSourceDoes(string name)
+    {
+        byte[] file = File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "testdata", "mpeg", name));
+        using IDemuxer truthful = MediaFormats.Create().Open(new MemoryMediaSource(file));
+        using IDemuxer demuxer = MediaFormats.Create().Open(new Overstated(file));
+        foreach (SeekMode mode in new[] { SeekMode.PreviousKeyframe, SeekMode.NextKeyframe })
+        {
+            foreach (long seconds in new long[] { 0, 1, 1_000_000 })
+            {
+                Assert.Equal(truthful.Seek(new MediaTime(seconds, 1), mode), demuxer.Seek(new MediaTime(seconds, 1), mode));
+            }
+        }
+    }
+
+    // One AAC track, one fragment: `runs` track runs without per-sample fields, all pointing at the start of the media data.
+    private static byte[] Counted(int runs, uint count, uint size, int data)
+    {
+        byte[] source = File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "testdata", "segments", "audio-aac.mp4"));
+        byte[] Moof(int at) => Box("moof", Full("mfhd", 0, 0, U32(1)), Box("traf",
+            [Full("tfhd", 0, 0x020038, U32(1, 1024, size, Key)), Full("tfdt", 0, 0, U32(0)), .. Enumerable.Range(0, runs).Select(_ => Full("trun", 0, 0x000001, U32(count, (uint)at)))]));
+        return [.. source[..(source.AsSpan().IndexOf("moof"u8) - 4)], .. Moof(Moof(0).Length + 8), .. Box("mdat", new byte[data])];
+    }
+
+    private static string Line(PacketView p) => $"{p.Info.Pts.Ticks} {p.Info.SourceRange.Offset} {p.Data.Length}";
+
+    private static List<string> Lines(IsoBmffDemuxer demuxer)
+    {
+        List<string> lines = [];
+        while (demuxer.TryReadPacket(out PacketView p))
+        {
+            lines.Add(Line(p));
+            Assert.True(lines.Count < 100_000, "Far more packets than the file has bytes.");
+        }
+
+        return lines;
+    }
+
+    private static int Segmented(byte[] file)
+    {
+        using SegmentParser parser = new(MediaFormatId.IsoBmff);
+        parser.Append(file);
+        int packets = 0;
+        for (SegmentEvent e = parser.Read(); e != SegmentEvent.NeedData; e = parser.Read())
+        {
+            packets += e == SegmentEvent.Packet ? 1 : 0;
+            Assert.True(packets < 100_000, "Far more packets than the file has bytes.");
+        }
+
+        return packets;
+    }
+
+    // A run of empty samples gives as many as it counts up to the 20 bytes of its box.
+    [Theory]
+    [InlineData(1, 3u, 3, false)]
+    [InlineData(1, 20u, 20, false)]
+    [InlineData(1, 21u, 20, false)]
+    [InlineData(40, 30_000_000u, 800, false)]
+    [InlineData(40, 30_000_000u, 800, true)]
+    public async Task RunsThatOnlyCountEmptySamplesGiveNoMoreThanTheirBoxesHaveBytes(int runs, uint count, int expected, bool overstated)
+    {
+        byte[] file = Counted(runs, count, size: 0, data: 16);
+        IMediaSource Source() => overstated ? new Overstated(file) : new MemoryMediaSource(file);
+
+        using IsoBmffDemuxer demuxer = IsoBmffDemuxer.Open(Source());
+        List<string> read = Lines(demuxer);
+        Assert.Equal(expected, read.Count);
+        Assert.Equal(expected < (long)runs * count, demuxer.Defects.Any(d => d.Code == "isobmff.trun-count"));
+        Assert.Equal(expected, Segmented(file));
+
+        await using IsoBmffAsyncDemuxer later = await IsoBmffAsyncDemuxer.OpenAsync(new Overstated(file));
+        int packets = 0;
+        while (await later.ReadPacketAsync())
+        {
+            packets++;
+        }
+
+        Assert.Equal(expected, packets);
+
+        // A seek gives the end of what reading from the start gives.
+        using IsoBmffDemuxer seeking = IsoBmffDemuxer.Open(new MemoryMediaSource(file));
+        foreach (long sample in new long[] { 0, 1, 2, expected / 2, expected - 1, expected, 1_000_000 })
+        {
+            seeking.Seek(new MediaTime(sample * 1024, seeking.Tracks[0].Timescale));
+            List<string> rest = Lines(seeking);
+            Assert.Equal(read.TakeLast(rest.Count), rest);
+            Assert.True(sample >= expected || rest.Count >= expected - sample);
+        }
+    }
+
+    // With the true length the runs can claim each byte once. A source that overstates it must not let them claim the same bytes again and again.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void RunsThatShareTheirBytesGiveNoMorePacketsThanTheFileHasBytes(bool overstated)
+    {
+        byte[] file = Counted(runs: 100, count: 1000, size: 1, data: 1000);
+        using IsoBmffDemuxer demuxer = IsoBmffDemuxer.Open(overstated ? new Unbounded(file) : new MemoryMediaSource(file));
+        for (int pass = 0; pass < 2; pass++)
+        {
+            Assert.InRange(Lines(demuxer).Count, 1000, file.Length);
+            demuxer.Seek(MediaTime.Zero);
+        }
+
+        Assert.Equal(overstated, demuxer.Defects.Any(d => d.Code == "isobmff.sample-reuse"));
+    }
+
+    // Sizes the source does not hold are not sizes of zero.
+    [Fact]
+    public void ASampleSizeTableThatCannotBeReadEndsTheTrack()
+    {
+        byte[] file = Movie(new TrackSpec { SampleCount = 10, SamplesPerChunk = 10 });
+        int entries = file.AsSpan().IndexOf("stsz"u8) + 16;
+        using IsoBmffDemuxer demuxer = IsoBmffDemuxer.Open(new Unbounded(file, entries + 20, entries + 40));
+        List<string> read = Lines(demuxer);
+        Assert.Equal(5, read.Count);
+        Assert.Contains(demuxer.Defects, d => d.Code == "isobmff.stsz-short");
+        foreach (long tick in Enumerable.Range(0, 60).Select(i => (long)i * 10))
+        {
+            demuxer.Seek(new MediaTime(tick, demuxer.Tracks[0].Timescale));
+            List<string> rest = Lines(demuxer);
+            Assert.Equal(read.TakeLast(rest.Count), rest);
+        }
+
+        demuxer.Seek(MediaTime.Zero);
+        Assert.Equal(read, Lines(demuxer));
+    }
+
+    // Overstates its length, without a limit on reads; the bytes of a hole cannot be read.
+    private sealed class Unbounded(byte[] data, int holeFrom = int.MaxValue, int holeTo = int.MaxValue) : IMediaSource
+    {
+        public long Length => Claimed;
+
+        public int Read(long offset, Span<byte> destination, CancellationToken cancellationToken = default)
+        {
+            long end = offset >= holeTo ? data.Length : Math.Min(data.Length, offset >= holeFrom ? offset : holeFrom);
+            int n = (int)Math.Clamp(end - offset, 0, destination.Length);
+            if (n > 0)
+            {
+                data.AsSpan((int)offset, n).CopyTo(destination);
+            }
+
+            return n;
+        }
+
+        public void Dispose()
+        {
+        }
+    }
 }

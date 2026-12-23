@@ -331,10 +331,19 @@ internal sealed class MovieFragment
                 }
 
                 limits.CheckSampleTable(run.SampleCount, moofOffset + pos);
-                if (run.EntrySize == 0)
+                if (run.EntrySize == 0 && traf.DefaultSize == 0)
                 {
-                    // Such a run costs nothing to declare, so its count is held to what its bytes could be (an empty sample counting as one).
-                    long each = Math.Max(1, traf.DefaultSize);
+                    // An empty sample has no data to show for itself, so such a run gives no more of them than it has bytes itself.
+                    if (run.SampleCount > boxEnd - pos)
+                    {
+                        defects.Add(DefectKind.Truncated, DefectSeverity.Warning, moofOffset + pos, "A track run counts more empty samples than it may; the rest are left out.", "isobmff.trun-count");
+                        run.SampleCount = (uint)(boxEnd - pos);
+                    }
+                }
+                else if (run.EntrySize == 0)
+                {
+                    // Such a run costs nothing to declare, so its count is held to what its bytes could be.
+                    long each = traf.DefaultSize;
                     if (run.SampleCount > _allowance / each)
                     {
                         defects.Add(DefectKind.Truncated, DefectSeverity.Error, moofOffset + pos, "A track run declares more samples than the file has bytes for.", "isobmff.trun-count");

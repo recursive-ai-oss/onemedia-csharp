@@ -217,7 +217,12 @@ internal sealed class SampleCursor
         _current.DescriptionIndex = (int)_desc;
         _current.Duration = _delta;
         _current.CompositionOffset = _cto;
-        _current.Size = SizeOf(next);
+        if (!TrySizeOf(next, out _current.Size))
+        {
+            StopAtSizes();
+            return false;
+        }
+
         if (_hasStss)
         {
             _current.IsSync = _nextSync == next + 1;
@@ -360,14 +365,14 @@ internal sealed class SampleCursor
         {
             // §8.7.3.2: a non-zero sample_size means every sample has it. Summing would make a seek cost as much as the chunk holds samples,
             // and a walk back over a chunk of hundreds of thousands of samples quadratic.
-            inChunk = (index - firstInChunk) * SizeOf(index);
+            inChunk = TrySizeOf(index, out int each) ? (index - firstInChunk) * each : 0;
         }
         else
         {
             // The size table ends where the source does, whatever the counts say: the samples past it add nothing.
-            for (long s = firstInChunk; s < index && TrySizeOf(s, out int size); s++)
+            for (long s = firstInChunk; s < index && TrySizeOf(s, out int before); s++)
             {
-                inChunk += size;
+                inChunk += before;
             }
         }
 
@@ -395,11 +400,17 @@ internal sealed class SampleCursor
             LoadSync(lo, index);
         }
 
+        if (!TrySizeOf(index, out int size))
+        {
+            StopAtSizes();
+            return false;
+        }
+
         _current = new TableSample
         {
             Index = index,
             Offset = _chunkOffset,
-            Size = SizeOf(index),
+            Size = size,
             Dts = dts,
             CompositionOffset = _cto,
             Duration = delta,
@@ -499,8 +510,6 @@ internal sealed class SampleCursor
 
         return lo < _stssCount && _stss.TryU32(lo * 4, out uint s) ? s - 1L : -1;
     }
-
-    private int SizeOf(long index) => TrySizeOf(index, out int size) ? size : 0;
 
     private bool TrySizeOf(long index, out int size)
     {
@@ -652,6 +661,9 @@ internal sealed class SampleCursor
         _chunkStart = start;
         return true;
     }
+
+    // A size that cannot be read is not a size of zero: the sample is not there.
+    private void StopAtSizes() => Stop("The sample size table cannot be read as far as the sample count goes.", "isobmff.stsz-short");
 
     private void Stop(string message, string code)
     {

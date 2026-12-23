@@ -15,7 +15,6 @@ internal sealed class IsoBmffSegmentReader(MediaLimits limits, DefectLog defects
     private bool _sawFragment;   // since the last initialization segment
     private long _mediaDataStart, _mediaDataEnd;
     private int _dataLength;
-    private int _emptySamples;
 
     public override ReadOnlySpan<byte> Data => Slice(_dataLength);
 
@@ -83,12 +82,6 @@ internal sealed class IsoBmffSegmentReader(MediaLimits limits, DefectLog defects
         if (!Skip() || Available < sample.Size)
         {
             return SegmentEvent.NeedData;
-        }
-
-        // A few bytes of a track run without sample sizes can declare millions of empty samples, which no media data would pay for.
-        if (sample.Size == 0 && ++_emptySamples > Limits.MaxLacedFrames)
-        {
-            throw Invalid(DefectKind.InvalidValue, sample.Offset, "A movie fragment describes thousands of empty samples.");
         }
 
         if (!engine.TryNextFragmentSample(out PacketInfo info))
@@ -317,7 +310,6 @@ internal sealed class IsoBmffSegmentReader(MediaLimits limits, DefectLog defects
         CheckParsed();
         Consume(total);
         _haveFragment = _sawFragment = true;
-        _emptySamples = 0;
         return true;
     }
 

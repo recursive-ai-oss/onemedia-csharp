@@ -297,6 +297,18 @@ public class AviDemuxTests
     }
 
     [Fact]
+    public void AStandardIndexNamedAgainIsReadOnce()
+    {
+        byte[] file = Sample().BuildOpenDml(chunksPerRiff: 6);
+        // The second entry of the first super index is made to name what the first does.
+        int entries = file.AsSpan().IndexOf("indx"u8) + 8 + 24;
+        file.AsSpan(entries, 16).CopyTo(file.AsSpan(entries + 16));
+        using AviDemuxer d = AviDemuxer.Open(new MemoryMediaSource(file));
+        d.Seek(new MediaTime(7, 25));
+        Assert.Contains(d.Defects, x => x.Code == "avi.ix-repeated");
+    }
+
+    [Fact]
     public void RiffSizeThatClaimsMoreThanTheFileIsClamped()
     {
         byte[] file = Sample().Build();

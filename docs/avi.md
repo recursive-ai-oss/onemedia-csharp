@@ -90,6 +90,7 @@ All carry a byte offset; reading continues where it safely can.
 | `avi.missing-strh`, `avi.short-strh`, `avi.missing-strf`, `avi.strf-too-large` | `MissingRequired`/`InvalidSize`/`LimitReached` | Stream header problems | A stream without `strh` is ignored; an oversized `strf` is cut at the limit. |
 | `avi.short-indx`, `avi.indx-not-super`, `avi.indx-entry-count`, `avi.indx-offset` | various | Super index problems | The entries that fit are used. |
 | `avi.ix-missing`, `avi.ix-type`, `avi.ix-entry-count` | `Inconsistent`/`Unsupported`/`InvalidValue` | A standard index the super index names is absent or malformed | That index is skipped. |
+| `avi.ix-repeated` | `Inconsistent` | The super index names a standard index again, or one that overlaps the one before | It is skipped. |
 | `avi.idx1-offsets` | `Inconsistent` | `idx1` entries do not point at the chunks they name | The index is not used. |
 | `avi.missing-movi` | `MissingRequired` (Error) | No `movi` list | No packets. |
 | `avi.movi-size-too-small`, `avi.avix-truncated`, `avi.trailing-riff` | `SizeExceedsParent`/`SizeExceedsFile`/`UnaccountedBytes` | List sizes disagree with the data | Reading continues as described above. |

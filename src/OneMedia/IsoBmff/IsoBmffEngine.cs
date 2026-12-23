@@ -67,6 +67,8 @@ internal sealed class IsoBmffEngine
     private readonly DefectLog _defects;
     private readonly MediaLimits _limits;
     private readonly long _fileLength;
+    private long _readCount;
+    private long _readEnd;
     private readonly bool _fragmentedFileAllowed;
 
     public IsoBmffEngine(IsoMovie movie, FileTypeBox? fileType, IMediaSource tableSource, long fileLength, MediaLimits limits, DefectLog defects, MediaTime sidxDuration)
@@ -230,9 +232,14 @@ internal sealed class IsoBmffEngine
 
         foreach (TrackState s in States)
         {
-            if (s.Cursor is { IsValid: true } c && c.SampleCount > 0 && c.SeekToSample(c.SampleCount - 1))
+            if (s.Cursor is { IsValid: true } c && c.SampleCount > 0)
             {
-                s.FragmentStartDts = c.Current.Dts + c.Current.Duration;
+                if (c.SeekToSample(c.SampleCount - 1))
+                {
+                    s.FragmentStartDts = c.Current.Dts + c.Current.Duration;
+                }
+
+                // Back to the start also when the tables end before the last sample: what they do describe is read.
                 c.SeekToSample(0);
             }
         }
@@ -962,6 +969,28 @@ internal sealed class IsoBmffEngine
         Fragment.EndTrack(trackIndex);
     }
 
+    /// <summary>
+    /// Counts a packet whose bytes were read. Samples with data of their own cannot outnumber the bytes up to where the furthest of them ends;
+    /// samples that share bytes can, without end where the source overstates its length. False ends the track.
+    /// </summary>
+    public bool CountRead(in PacketInfo info)
+    {
+        if (info.Size == 0)
+        {
+            return true;
+        }
+
+        _readEnd = Math.Max(_readEnd, info.SourceRange.Offset + info.Size);
+        if (++_readCount <= _readEnd)
+        {
+            return true;
+        }
+
+        EndTrack(info.TrackIndex);
+        _defects.Add(DefectKind.Inconsistent, DefectSeverity.Error, info.SourceRange.Offset, "Samples use the same bytes over and over; the track ends here.", "isobmff.sample-reuse");
+        return false;
+    }
+
     /// <summary>Takes the next sample from the movie fragment in memory.</summary>
     public bool TryNextFragmentSample(out PacketInfo info)
     {
@@ -1089,6 +1118,9 @@ internal sealed class IsoBmffEngine
     /// <returns>The presentation time the primary track lands on, or <see cref="MediaTime.Unknown"/> when no track has a table.</returns>
     public MediaTime SeekTables(MediaTime target, SeekMode mode)
     {
+        // Reading starts over from where the seek lands.
+        _readCount = _readEnd = 0;
+
         TrackState? primary = null;
         foreach (TrackState s in States)
         {

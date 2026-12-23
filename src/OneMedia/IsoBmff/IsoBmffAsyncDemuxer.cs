@@ -157,6 +157,11 @@ public sealed class IsoBmffAsyncDemuxer : IAsyncDemuxer, IMetadataProvider, IAsy
 
             if (n == info.Size)
             {
+                if (!_engine.CountRead(in info))
+                {
+                    continue;
+                }
+
                 _current = info;
                 return true;
             }

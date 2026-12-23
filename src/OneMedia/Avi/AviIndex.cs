@@ -208,6 +208,7 @@ internal sealed class OdmlCursor : AviIndexCursor
     private readonly DefectLog _defects;
     private readonly byte[] _block = new byte[BlockEntries * 12];
     private int _superIndex;
+    private long _chunksEnd;
     private long _baseOffset;
     private long _entriesOffset;
     private int _entrySize;
@@ -229,6 +230,7 @@ internal sealed class OdmlCursor : AviIndexCursor
     protected override void ResetCore()
     {
         _superIndex = 0;
+        _chunksEnd = 0;
         _inChunk = false;
         _blockFirst = -1;
         _blockLength = 0;
@@ -295,6 +297,13 @@ internal sealed class OdmlCursor : AviIndexCursor
                 continue;
             }
 
+            // Index chunks are written one after another. One named again, or overlapping the one before, would list entries the file holds once.
+            if (s.Offset < _chunksEnd)
+            {
+                _defects.Add(DefectKind.Inconsistent, DefectSeverity.Warning, s.Offset, $"The super index of stream {_stream} names an ix chunk again or out of order; it is skipped.", "avi.ix-repeated");
+                continue;
+            }
+
             uint chunkSize = BinaryPrimitives.ReadUInt32LittleEndian(head[4..]);
             long fit = Math.Max(0, (chunkSize - 24L) / (longs * 4L));
             if (count > fit)
@@ -303,6 +312,7 @@ internal sealed class OdmlCursor : AviIndexCursor
                 count = (uint)fit;
             }
 
+            _chunksEnd = s.Offset + 32 + (count * (long)(longs * 4));
             _baseOffset = (long)BinaryPrimitives.ReadUInt64LittleEndian(head[20..]);
             _entriesOffset = s.Offset + 32;
             _entrySize = longs * 4;

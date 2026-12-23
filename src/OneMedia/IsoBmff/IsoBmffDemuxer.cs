@@ -188,7 +188,7 @@ public sealed class IsoBmffDemuxer : IDemuxer, IMetadataProvider
                 break;
             }
 
-            if (ReadPayload(in info))
+            if (ReadPayload(in info) && _engine.CountRead(in info))
             {
                 packet = new PacketView(info, _buffer.AsSpan(0, info.Size));
                 return true;
