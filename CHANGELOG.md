@@ -4,7 +4,13 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ## [Unreleased]
 
+### Changed
+
+- `RecursiveAI.OneMedia.Audio` and the `onemedia` tool use OneAudio 1.10.0.
+
 ## [1.2.0] - 2026-12-23
+
+If you use RecursiveAI.OneMedia.Audio, also add RecursiveAI.OneAudio 1.10.0 to your project. OneMedia.Audio 1.2.0 on its own brings in OneAudio 1.9.1, which can be slowed down by a crafted Ogg Vorbis file.
 
 `Duration` changes for MP4-family files with edit lists or gapless tags: a track's duration, and in some files the file's, is now what is played rather than what is stored. See Changed.
 
