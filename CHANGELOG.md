@@ -4,7 +4,7 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ## [Unreleased]
 
-## [1.2.0] - YYYY-MM-DD
+## [1.2.0] - 2026-12-23
 
 `Duration` changes for MP4-family files with edit lists or gapless tags: a track's duration, and in some files the file's, is now what is played rather than what is stored. See Changed.
 
