@@ -26,13 +26,12 @@ internal sealed class AsfReader
     private int _packetSize; // the largest packet the header states
 
     // The buffer takes the stated packet size only as far as the file's bytes fill it.
-    private async ValueTask<int> ReadPacketBytesAsync(long offset, int want, CancellationToken ct)
-    {
-        if (_packetBuffer.Length >= want)
-        {
-            return await _input.ReadAsync(offset, _packetBuffer.AsMemory(0, want), ct).ConfigureAwait(false);
-        }
+    private ValueTask<int> ReadPacketBytesAsync(long offset, int want, CancellationToken ct) =>
+        _packetBuffer.Length >= want ? _input.ReadAsync(offset, _packetBuffer.AsMemory(0, want), ct) : GrowPacketBytesAsync(offset, want, ct);
 
+    // Apart from the read above, so that the closure here costs a packet that fits nothing.
+    private async ValueTask<int> GrowPacketBytesAsync(long offset, int want, CancellationToken ct)
+    {
         (_packetBuffer, int got) = await DeclaredRead.GrowingAsync((have, into) => _input.ReadAsync(offset + have, into, ct), _packetBuffer, want).ConfigureAwait(false);
         return got;
     }

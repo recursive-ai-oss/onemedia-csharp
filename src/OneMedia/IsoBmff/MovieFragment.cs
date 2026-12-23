@@ -115,6 +115,11 @@ internal sealed class MovieFragment
     public async ValueTask<bool> LoadAsync(IAsyncMediaSource source, long offset, int length, CancellationToken cancellationToken)
     {
         _length = length;
+        if (_buffer.Length >= length)
+        {
+            return await source.ReadAsync(offset, _buffer.AsMemory(0, length), cancellationToken).ConfigureAwait(false) == length;
+        }
+
         (_buffer, int got) = await source.ReadDeclaredAsync(offset, _buffer, length, cancellationToken).ConfigureAwait(false);
         return got == length;
     }
