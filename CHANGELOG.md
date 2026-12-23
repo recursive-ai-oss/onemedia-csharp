@@ -4,18 +4,20 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ## [Unreleased]
 
+## [1.3.0] - YYYY-MM-DD
+
 ### Added
 
 - `Vp9Superframe.TryRead` has an overload that tells a damaged superframe index from none.
+
+### Changed
+
+- `RecursiveAI.OneMedia.Audio` and the `onemedia` tool use OneAudio 1.10.0. OneAudio 1.9.1 and earlier could be slowed down by a crafted Ogg Vorbis file when an application opened it with OneAudio's own Ogg reader.
 
 ### Fixed
 
 - A source that states a length far beyond its data (a length can come from a web server's header) no longer makes an MP4 file with huge sample counts read for minutes: a track ends where a sample can no longer be read whole. `OggPages.Enumerate` ends there too.
 - Buffers are no longer sized by a length that a file or source states. Beyond 4 MiB they grow as the bytes arrive, so a sample, box or element that large can take one more read the first time.
-
-### Changed
-
-- `RecursiveAI.OneMedia.Audio` and the `onemedia` tool use OneAudio 1.10.0.
 
 ## [1.2.0] - 2026-12-23
 
