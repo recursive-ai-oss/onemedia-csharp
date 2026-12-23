@@ -10,9 +10,9 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ### Fixed
 
-- Seeking in an MP4 file takes time in proportion to the bytes that are there: track runs and sample tables that list very many samples are no longer walked one sample at a time.
-- The packets of an MP4 file stay in proportion to the bytes that are there, in reading and seeking alike. A track run that only counts empty samples gives at most as many as its box has bytes; a sample size table that cannot be read ends the track instead of giving empty packets; and samples that share the same bytes over and over end the track.
-- AVI: an OpenDML standard index that the super index names twice is read once.
+- MP4: reading and seeking take time, and give packets, in proportion to the bytes that are there, whatever counts and sizes the file states.
+- Seeking in MP4, ASF/WMV, MPEG-TS, MPEG-PS files with far-apart keyframes no longer reads the file or its tables over and over.
+- AVI: an OpenDML index listed twice is read once.
 - MP4: a track whose sample tables end before its sample count is read as far as they go; it gave no packets.
 - ASF/WMV/WMA from a forward-only source (a stream that cannot seek): a file whose packets differ in size no longer ends early, with no error, or with packets reported as damaged.
 

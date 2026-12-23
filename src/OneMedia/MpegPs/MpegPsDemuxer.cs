@@ -270,7 +270,8 @@ public sealed class MpegPsDemuxer : IDemuxer, IMetadataProvider
                 break;
             }
 
-            from = Math.Max(0, from - (4L << 20));
+            // Back by at least what the last pass read, so that all the passes together read no more than a few times the stream.
+            from = Math.Max(0, from - Math.Max(4L << 20, _input.Position - from));
         }
 
         if (keyPos < 0)

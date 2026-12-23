@@ -1320,6 +1320,8 @@ public sealed class MpegTsDemuxer : IDemuxer, IMetadataProvider
 
     internal long InputLength => _input.Length;
 
+    internal long InputPosition => _input.Position;
+
     internal IReadOnlyList<TrackState> TrackStates => _trackStates;
 
     internal void ResetForSeek(long offset)

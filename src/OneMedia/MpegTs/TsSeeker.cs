@@ -123,7 +123,8 @@ internal sealed class TsSeeker(MpegTsDemuxer demuxer)
                 break;
             }
 
-            from = Math.Max(first, from - StepBack);
+            // Back by at least what the last pass read, so that all the passes together read no more than a few times the stream.
+            from = Math.Max(first, from - Math.Max(StepBack, demuxer.InputPosition - from));
             from = first + ((from - first) / step * step);
         }
 

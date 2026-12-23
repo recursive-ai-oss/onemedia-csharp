@@ -626,6 +626,9 @@ internal sealed class AsfReader
             entry = Math.Min(wanted / Math.Max(1, index.IntervalMs), index.Packets.Length - 1);
         }
 
+        // A retry from an earlier entry stops where the one before began: from there to the first later keyframe there is none to find.
+        long scanned = long.MaxValue, end = -1;
+        (long Time, long Packet)? later = null;
         while (true)
         {
             long startPacket = _index is { } ix && entry > 0 ? ix.Packets[entry] : 0;
@@ -633,7 +636,7 @@ internal sealed class AsfReader
             long bestPacket = 0, bestTime = 0, lastTime = 0, lastPacket = -1;
             _nextOffset = _header.DataStart + startPacket * _fixedSize;
             _packetNumber = startPacket;
-            while (!passed)
+            while (!passed && _packetNumber < scanned)
             {
                 long number = _packetNumber;
                 if (!await ReadDataPacketScanAsync(ct).ConfigureAwait(false))
@@ -660,6 +663,7 @@ internal sealed class AsfReader
                         else
                         {
                             passed = true;
+                            later = (t, number);
                             if (!found && entry == 0)
                             {
                                 (found, bestTime, bestPacket) = (true, t, number); // before the first keyframe: the first one
@@ -677,16 +681,36 @@ internal sealed class AsfReader
                 }
             }
 
+            end = end < 0 ? _packetNumber : end; // the first pass runs to the end when there is no keyframe to stop it
+
             if (!found && mode == SeekMode.PreviousKeyframe && entry > 0)
             {
-                entry--; // the entry's packet starts after the wanted time: look from the entry before
-                continue;
+                // The entry's packet starts after the wanted time: look from an entry before it. A pass reads at least a window of the source, so
+                // the next one starts that much earlier, however finely the entries are spaced.
+                scanned = Math.Min(scanned, startPacket);
+                long reach = Math.Max(0, scanned - (AsfInput.WindowSize / _fixedSize) - 1);
+                do
+                {
+                    entry--;
+                }
+                while (entry > 0 && _index!.Packets[entry] > reach);
+
+                if (scanned > 0)
+                {
+                    continue;
+                }
+            }
+
+            if (!found && later is { } first)
+            {
+                (found, bestTime, bestPacket) = (true, first.Time, first.Packet); // before the first keyframe: the first one
             }
 
             if (!found)
             {
                 // Past the last keyframe: position at the end.
-                _nextOffset = _header.DataStart + (_packetNumber > 0 ? _packetNumber : 0) * _fixedSize;
+                _packetNumber = end;
+                _nextOffset = _header.DataStart + end * _fixedSize;
                 return lastPacket >= 0 ? new MediaTime(lastTime, 1000) : MediaTime.Zero;
             }
 

@@ -401,6 +401,41 @@ public class OverstatedLengthTests
         Assert.Equal(overstated, demuxer.Defects.Any(d => d.Code == "isobmff.sample-reuse"));
     }
 
+    // Files that are in order, at the edges of what the count of packets allows: empty samples with entries of their own first, samples of one
+    // byte, the media data ahead of the movie box or behind it, and four tracks whose chunks are the same bytes.
+    [Theory]
+    [InlineData(false, 1)]
+    [InlineData(true, 1)]
+    [InlineData(false, 4)]
+    [InlineData(true, 4)]
+    public void PacketsOfSoundFilesAreAllRead(bool moovFirst, int tracks)
+    {
+        const int Empty = 2000, Ones = 3000;
+        TrackSpec[] specs = [.. Enumerable.Range(1, tracks).Select(id => new TrackSpec
+        {
+            Id = (uint)id, SampleCount = Empty + Ones, SamplesPerChunk = Empty + Ones, SizeOf = i => i < Empty ? 0 : 1,
+        })];
+        byte[] file = Build(specs, moovFirst).ToArray(specs);
+        // Every track's one chunk is made the first track's.
+        List<int> chunks = [];
+        for (int at = 0, found; (found = file.AsSpan(at).IndexOf("stco"u8)) >= 0; at += found + 4)
+        {
+            chunks.Add(at + found + 12);
+        }
+
+        Assert.Equal(tracks, chunks.Count);
+        chunks.ForEach(at => file.AsSpan(chunks[0], 4).CopyTo(file.AsSpan(at)));
+
+        using IsoBmffDemuxer demuxer = IsoBmffDemuxer.Open(new MemoryMediaSource(file));
+        for (int pass = 0; pass < 2; pass++)
+        {
+            Assert.Equal(tracks * (Empty + Ones), Lines(demuxer).Count);
+            demuxer.Seek(MediaTime.Zero);
+        }
+
+        Assert.DoesNotContain(demuxer.Defects, d => d.Code == "isobmff.sample-reuse");
+    }
+
     // Sizes the source does not hold are not sizes of zero.
     [Fact]
     public void ASampleSizeTableThatCannotBeReadEndsTheTrack()

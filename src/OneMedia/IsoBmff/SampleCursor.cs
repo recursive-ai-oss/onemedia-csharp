@@ -170,9 +170,6 @@ internal sealed class SampleCursor
 
     public ref readonly TableSample Current => ref _current;
 
-    /// <summary>After <see cref="SeekToSample"/>: the first sample that shares the current one's entry of the composition offset table (or its lack of one).</summary>
-    public long CompositionRunStart { get; private set; }
-
     public long SyncSampleCount => _hasStss ? _stssCount : SampleCount;
 
     /// <summary>Moves to the next sample; false at the end of the table or where it stops making sense.</summary>
@@ -278,7 +275,6 @@ internal sealed class SampleCursor
 
         // composition offsets
         _cto = 0;
-        CompositionRunStart = 0;
         if (_cttsRuns > 0)
         {
             long cr = 0, first = 0;
@@ -297,7 +293,6 @@ internal sealed class SampleCursor
                 cr++;
             }
 
-            CompositionRunStart = first;
             if (_cttsLeft == 0)
             {
                 _cttsRun = _cttsRuns;
@@ -425,6 +420,78 @@ internal sealed class SampleCursor
         _current.IsDisposable = IsDisposable(index);
         _valid = true;
         return true;
+    }
+
+    /// <summary>
+    /// The last sync sample up to number <paramref name="last"/> that is presented at or before <paramref name="pts"/>, or -1 when none is.
+    /// One pass over the timing and sync tables, whatever they hold.
+    /// </summary>
+    public long LastSyncShownBy(long last, long pts)
+    {
+        long best = -1, index = 0, dts = 0, sync = 0;
+        long timingRun = 0, timingLeft = 0, offsetRun = 0, offsetLeft = 0;
+        uint delta = 0;
+        int offset = 0;
+        while (index <= last)
+        {
+            while (timingLeft == 0)
+            {
+                if (timingRun >= _sttsRuns || !_stts.TryU32(timingRun * 8, out uint count) || !_stts.TryU32((timingRun * 8) + 4, out delta))
+                {
+                    return best;
+                }
+
+                timingLeft = count;
+                timingRun++;
+            }
+
+            while (offsetLeft == 0)
+            {
+                if (offsetRun < _cttsRuns && _ctts.TryU32(offsetRun * 8, out uint count) && _ctts.TryU32((offsetRun * 8) + 4, out uint value))
+                {
+                    offsetLeft = count;
+                    offset = unchecked((int)value);
+                    offsetRun++;
+                }
+                else
+                {
+                    offsetLeft = long.MaxValue;
+                    offset = 0;
+                }
+            }
+
+            // A stretch of samples with one duration and one composition offset: those of it shown in time come first.
+            long length = Math.Min(timingLeft, offsetLeft);
+            Int128 room = (Int128)pts - offset - dts;
+            if (room >= 0)
+            {
+                long shown = delta == 0 ? length : (long)Int128.Min(length, (room / delta) + 1);
+                long end = Math.Min(index + shown, last + 1);
+                if (!_hasStss)
+                {
+                    best = end - 1;
+                }
+                else
+                {
+                    while (sync < _stssCount && _stss.TryU32(sync * 4, out uint number) && number <= end)
+                    {
+                        if (number > index)
+                        {
+                            best = number - 1L;
+                        }
+
+                        sync++;
+                    }
+                }
+            }
+
+            dts += length * delta;
+            index += length;
+            timingLeft -= length;
+            offsetLeft -= length;
+        }
+
+        return best;
     }
 
     /// <summary>Finds the last sample whose decoding time is at or before <paramref name="dts"/> (0 when none is).</summary>

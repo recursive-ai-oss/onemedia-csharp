@@ -11,6 +11,8 @@ internal sealed class TrackState
 {
     public int Unreadable; // samples in a row that could not be delivered
 
+    public long ReadCount, ReadEnd; // packets with data read since the last seek, and where the furthest of them ends
+
     public required IsoTrack Track { get; init; }
 
     public required MediaTrack Info { get; init; }
@@ -67,8 +69,6 @@ internal sealed class IsoBmffEngine
     private readonly DefectLog _defects;
     private readonly MediaLimits _limits;
     private readonly long _fileLength;
-    private long _readCount;
-    private long _readEnd;
     private readonly bool _fragmentedFileAllowed;
 
     public IsoBmffEngine(IsoMovie movie, FileTypeBox? fileType, IMediaSource tableSource, long fileLength, MediaLimits limits, DefectLog defects, MediaTime sidxDuration)
@@ -970,8 +970,9 @@ internal sealed class IsoBmffEngine
     }
 
     /// <summary>
-    /// Counts a packet whose bytes were read. Samples with data of their own cannot outnumber the bytes up to where the furthest of them ends;
-    /// samples that share bytes can, without end where the source overstates its length. False ends the track.
+    /// Counts a packet whose bytes were read. Samples of a track with data of their own cannot outnumber the bytes up to where the furthest of
+    /// them ends; samples that share bytes can, without end where the source overstates its length. False ends the track. Counted per track:
+    /// tracks may well share their media data.
     /// </summary>
     public bool CountRead(in PacketInfo info)
     {
@@ -980,8 +981,9 @@ internal sealed class IsoBmffEngine
             return true;
         }
 
-        _readEnd = Math.Max(_readEnd, info.SourceRange.Offset + info.Size);
-        if (++_readCount <= _readEnd)
+        TrackState s = States[info.TrackIndex];
+        s.ReadEnd = Math.Max(s.ReadEnd, info.SourceRange.Offset + info.Size);
+        if (++s.ReadCount <= s.ReadEnd)
         {
             return true;
         }
@@ -1119,7 +1121,10 @@ internal sealed class IsoBmffEngine
     public MediaTime SeekTables(MediaTime target, SeekMode mode)
     {
         // Reading starts over from where the seek lands.
-        _readCount = _readEnd = 0;
+        foreach (TrackState s in States)
+        {
+            s.ReadCount = s.ReadEnd = 0;
+        }
 
         TrackState? primary = null;
         foreach (TrackState s in States)
@@ -1152,19 +1157,10 @@ internal sealed class IsoBmffEngine
         if (mode == SeekMode.PreviousKeyframe)
         {
             // A sync sample's presentation time can lie after its decode time; step back to one that does not pass the target.
-            while (sync > 0 && pc.SeekToSample(sync) && pc.Current.Dts + pc.Current.CompositionOffset > targetTicks)
+            if (sync > 0 && pc.SeekToSample(sync) && pc.Current.Dts + pc.Current.CompositionOffset > targetTicks)
             {
-                // Every sample with this composition offset that decodes later than the target less the offset passes the target too, however
-                // many the tables list: step straight to before them.
-                long offset = pc.Current.CompositionOffset;
-                long latest = targetTicks >= offset ? pc.FindSampleByDecodeTime(targetTicks - offset) : -1;
-                long prev = pc.SyncAtOrBefore(Math.Max(0, Math.Min(sync - 1, Math.Max(latest, pc.CompositionRunStart - 1))));
-                if (prev >= sync)
-                {
-                    break;
-                }
-
-                sync = prev;
+                long shown = pc.LastSyncShownBy(sync - 1, targetTicks);
+                sync = shown >= 0 ? shown : pc.SyncAtOrBefore(0);
             }
         }
         else if (sync >= 0 && pc.SeekToSample(sync) && pc.Current.Dts + pc.Current.CompositionOffset < targetTicks)

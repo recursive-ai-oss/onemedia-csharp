@@ -7,7 +7,7 @@ namespace RecursiveAI.OneMedia.Asf;
 internal abstract class AsfInput
 {
     // One window serves the header walk and the packet loop; packets are read in order, so a 32 KiB window holds several of them.
-    private const int WindowSize = 32 * 1024;
+    internal const int WindowSize = 32 * 1024;
     private readonly byte[] _window = new byte[WindowSize];
     private long _windowStart = -1;
     private int _windowLength;
