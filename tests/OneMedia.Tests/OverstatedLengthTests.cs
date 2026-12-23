@@ -1,6 +1,7 @@
 using System.Buffers.Binary;
 using RecursiveAI.OneMedia.IsoBmff;
 using RecursiveAI.OneMedia.Matroska;
+using RecursiveAI.OneMedia.Ogg;
 using RecursiveAI.OneMedia.Tests.IsoBmffSupport;
 using static RecursiveAI.OneMedia.Tests.IsoBmffSupport.Mp4Builder;
 
@@ -85,6 +86,10 @@ public class OverstatedLengthTests
 
         Assert.Equal(10, packets);
     }
+
+    [Fact]
+    public void AnOggPageListingEndsWithTheSource() =>
+        Assert.Empty(OggPages.Enumerate(new Overstated(new byte[100])));
 
     [Fact]
     public void ATrackRunThatListsFarMoreThanTheSourceHoldsEndsWhereItDoes()

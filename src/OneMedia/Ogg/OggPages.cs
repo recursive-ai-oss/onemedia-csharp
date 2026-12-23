@@ -96,6 +96,11 @@ public static class OggPages
         {
             cancellationToken.ThrowIfCancellationRequested();
             int got = source.Read(position, head, cancellationToken);
+            if (got == 0)
+            {
+                break; // the source ends here, whatever length it states
+            }
+
             if (got < OggPageReader.FixedHeaderSize || !OggPageReader.TryParseHeader(head.AsSpan(0, got), position, out OggPageHeader h) || position + h.TotalSize > source.Length)
             {
                 // Not a page here: look for the next capture pattern in the bytes at hand.
