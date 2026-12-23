@@ -4,6 +4,10 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ## [Unreleased]
 
+### Fixed
+
+- ASF/WMV/WMA from a forward-only source (a stream that cannot seek): a file whose packets differ in size no longer ends early, with no error, or with packets reported as damaged.
+
 ## [1.3.0] - 2026-12-23
 
 ### Added

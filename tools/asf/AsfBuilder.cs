@@ -25,6 +25,9 @@ internal sealed class AsfBuilder
 
     public const int PacketSize = 512;
 
+    /// <summary>Writes each packet with its length and no padding, so packets differ in size. Set before the first packet.</summary>
+    public bool VariablePackets;
+
     public readonly List<byte[]> HeaderObjects = [];
     public readonly List<byte[]> Packets = [];
     public readonly List<byte[]> TrailingObjects = [];
@@ -201,8 +204,14 @@ internal sealed class AsfBuilder
             p.AddRange([0x82, 0x00, 0x00]);
         }
 
-        p.Add(0x11); // length flags: multiple payloads, padding length is a WORD, no packet length, no sequence
+        p.Add((byte)(VariablePackets ? 0x51 : 0x11)); // length flags: multiple payloads, padding length (and, if variable, packet length) a WORD
         p.Add(0x5D); // property flags: replicated data length BYTE, offset DWORD, object number BYTE, stream number BYTE
+        int lengthAt = p.Count;
+        if (VariablePackets)
+        {
+            p.AddRange([0, 0]);      // packet length, patched below
+        }
+
         int paddingAt = p.Count;
         p.AddRange([0, 0]);          // padding length, patched below
         p.AddRange(new byte[4]);     // send time
@@ -228,6 +237,13 @@ internal sealed class AsfBuilder
 
             p.AddRange(BitConverter.GetBytes((ushort)pl.Data.Length));
             p.AddRange(pl.Data);
+        }
+
+        if (VariablePackets)
+        {
+            BinaryPrimitives.WriteUInt16LittleEndian(CollectionSpan(p, lengthAt), checked((ushort)p.Count));
+            Packets.Add([.. p]);
+            return this;
         }
 
         int padding = PacketSize - p.Count;
@@ -280,7 +296,7 @@ internal sealed class AsfBuilder
 
         byte[] data = new byte[50];
         DataGuid.TryWriteBytes(data);
-        BinaryPrimitives.WriteUInt64LittleEndian(data.AsSpan(16), (ulong)(50 + Packets.Count * PacketSize));
+        BinaryPrimitives.WriteUInt64LittleEndian(data.AsSpan(16), (ulong)(50 + Packets.Sum(p => p.Length)));
         FileId.TryWriteBytes(data.AsSpan(24));
         BinaryPrimitives.WriteUInt64LittleEndian(data.AsSpan(40), (ulong)Packets.Count);
         data[48] = 1;
