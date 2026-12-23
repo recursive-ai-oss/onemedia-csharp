@@ -4,6 +4,8 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ## [Unreleased]
 
+## [1.3.1] - 2026-12-24
+
 ### Changed
 
 - The fragmented MP4 segment parser no longer refuses a media segment for holding more than `MaxLacedFrames` empty samples.
