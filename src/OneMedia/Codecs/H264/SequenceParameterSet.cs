@@ -293,7 +293,7 @@ public readonly record struct SequenceParameterSet
             MaxNumRefFrames = (int)refFrames,
             Log2MaxFrameNum = (int)log2MaxFrameNum + 4,
             PicOrderCntType = (int)pocType,
-            Log2MaxPicOrderCntLsb = (int)log2PocLsbMinus4 + 4,
+            Log2MaxPicOrderCntLsb = pocType == 0 ? (int)log2PocLsbMinus4 + 4 : 0,
             FrameMbsOnly = frameMbsOnly,
             MbAdaptiveFrameField = mbaff,
             CodedWidth = (int)codedW,

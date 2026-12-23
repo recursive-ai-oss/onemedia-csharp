@@ -41,6 +41,7 @@ And for all files:
 - A Matroska or WebM Cue that points inside a Cluster no longer leaves a seek with nothing to read: the index is set aside and the Clusters are used.
 - A Matroska header stripping whose scope includes the private data is now undone in the codec configuration too, not only in the frames.
 - `VpCodecConfigurationRecord.TryParse` rejects a record whose stated initialization data runs past its end.
+- H.264 `SequenceParameterSet.Log2MaxPicOrderCntLsb` is 0, as documented, when `pic_order_cnt_type` is 1 or 2; it was 4.
 - On Windows, reading packets from a file opened with `FileMediaSource` no longer allocates on each read of the file.
 
 ## [1.1.0] - 2026-12-22
