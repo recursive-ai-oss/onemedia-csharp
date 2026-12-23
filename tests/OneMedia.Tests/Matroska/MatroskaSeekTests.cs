@@ -90,4 +90,14 @@ public class MatroskaSeekTests
         Assert.Equal(((long)expected, true), (picture, key));
         Assert.True(heard <= target, $"sound from {heard}");
     }
+
+    [Fact]
+    public void TheSoundStoredAheadOfTheKeyframeIsNotLost()
+    {
+        // The packet from 768 ms to 896 ms holds 800 ms and is in the Cluster before the keyframe's.
+        (long picture, bool key, long? heard) = Seek(Film(Cued), 800);
+        Assert.Equal((800L, true), (picture, key));
+        // Cues name every second Cluster, so reading starts two back and runs through that packet.
+        Assert.True(heard <= 768, $"sound from {heard}");
+    }
 }

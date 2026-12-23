@@ -37,6 +37,7 @@ And for all files:
 - The MP4 and QuickTime muxer writes a language that is more than a three-letter code, such as `pt-BR`, as an extended language tag (`elng`) with the matching three-letter code (`por`) in the media header, instead of `und`.
 - Seeking a Matroska or WebM file starts its video at a keyframe at or before the target where the Cues or Clusters do not begin with one, as in files without Cues: it looks back up to 128 index points or 32 MiB.
 - Seeking a Matroska or WebM file whose Cues begin past the target, such as one with a single late entry, starts from the first Cluster instead of jumping forward to that entry.
+- After a seek in a Matroska or WebM file, sound starts at or before the target: a packet stored ahead of the keyframe is no longer dropped.
 - On Windows, reading packets from a file opened with `FileMediaSource` no longer allocates on each read of the file.
 
 ## [1.1.0] - 2026-12-22
