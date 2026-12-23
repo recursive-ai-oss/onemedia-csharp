@@ -118,14 +118,54 @@ public class IsoPresentationTests
     [Fact]
     public void TheGaplessTagSetsTheDurationToTheRealFrames()
     {
-        static byte[] Data(string text) => Box("data", U32(1, 0), Encoding.UTF8.GetBytes(text));
-        byte[] tag = Box("----", Full("mean", 0, 0, Encoding.UTF8.GetBytes("com.apple.iTunes")), Full("name", 0, 0, Encoding.UTF8.GetBytes("iTunSMPB")),
-            Data(" 00000000 00000840 000001F4 00000000000005CC 00000000 00000000"));
-        byte[] udta = Box("udta", Full("meta", 0, 0, Full("hdlr", 0, 0, U32(0), Encoding.Latin1.GetBytes("mdir"), new byte[13]), Box("ilst", tag)));
-        TrackSpec audio = new() { Handler = "soun", Timescale = 44100, SampleCount = 4, DurationOf = _ => 1024 };
-        using MediaFile media = Open(audio, 4096, udta);
+        using MediaFile media = OpenWithHeader(Gapless(), 93, [Audio()]);
         Assert.Equal(new MediaTime(1484, 44100), media.Tracks[0].Duration);
         Assert.Equal(new MediaTime(4096, 44100), media.Tracks[0].MediaDuration);
+        Assert.Equal(new MediaTime(1484, 44100), media.ExactDuration);
+    }
+
+    [Fact]
+    public void ALongerVideoKeepsTheFileDurationBesideAGaplessTrack()
+    {
+        using MediaFile media = OpenWithHeader(Gapless(), 200, [Audio(), new() { Id = 2, SampleCount = 5 }]);
+        Assert.Equal(new MediaTime(200, 1000), media.ExactDuration);
+    }
+
+    [Fact]
+    public void WithoutAGaplessTagTheMovieHeaderStandsAsBefore()
+    {
+        // The edit presents less than the header states; only a gapless tag overrides it.
+        TrackSpec audio = Audio();
+        audio.Edits = [(50, 0)];
+        using MediaFile media = OpenWithHeader(null, 93, [audio]);
+        Assert.Equal(new MediaTime(93, 1000), media.ExactDuration);
+    }
+
+    private static TrackSpec Audio() => new() { Id = 1, Handler = "soun", Timescale = 44100, SampleCount = 4, DurationOf = _ => 1024 };
+
+    // An iTunSMPB tag: 2112 frames of delay, 500 of padding, 1484 real ones.
+    private static byte[] Gapless()
+    {
+        byte[] data = Box("data", U32(1, 0), Encoding.UTF8.GetBytes(" 00000000 00000840 000001F4 00000000000005CC 00000000 00000000"));
+        byte[] tag = Box("----", Full("mean", 0, 0, Encoding.UTF8.GetBytes("com.apple.iTunes")), Full("name", 0, 0, Encoding.UTF8.GetBytes("iTunSMPB")), data);
+        return Box("udta", Full("meta", 0, 0, Full("hdlr", 0, 0, U32(0), Encoding.Latin1.GetBytes("mdir"), new byte[13]), Box("ilst", tag)));
+    }
+
+    // Movie timescale 1000; each track's media header states its samples.
+    private static MediaFile OpenWithHeader(byte[]? moovBoxes, uint movieDuration, TrackSpec[] tracks)
+    {
+        byte[] file = Build(tracks, true, extraMoovBoxes: moovBoxes).ToArray(tracks);
+        SetDuration(file, "mvhd", movieDuration);
+        int at = 0;
+        foreach (TrackSpec track in tracks)
+        {
+            at += file.AsSpan(at).IndexOf("mdhd"u8);
+            uint samples = (uint)Enumerable.Range(0, track.SampleCount).Sum(i => track.DurationOf(i));
+            BinaryPrimitives.WriteUInt32BigEndian(file.AsSpan(at + 20), samples);
+            at += 4;
+        }
+
+        return MediaFile.Open(new MemoryMediaSource(file));
     }
 
     [Fact]
