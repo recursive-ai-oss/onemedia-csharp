@@ -33,6 +33,8 @@ void OnAppend(ReadOnlySpan<byte> data)
 void Abort() => parser.Reset();   // drops partial input, keeps the initialization segment
 ```
 
+`parser.LastBlockAdditional` is the BlockAdditional of the current packet in a WebM or Matroska stream, such as the alpha plane of a video frame; it is empty otherwise.
+
 ## Segments and events
 
 | | ISO BMFF | WebM / Matroska |

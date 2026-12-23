@@ -37,7 +37,7 @@ For callers that drive a `RemuxSession` themselves (trim, split, concatenation):
 (`docs/muxing-matroska.md`; WebM takes VP8, VP9, AV1, Vorbis and Opus only). `Faststart` has no meaning for Matroska, whose index is written by the muxer.
 
 What a Matroska or WebM output does not carry is listed: display rotation, AAC priming and edit lists (`Timing`), ISO sample entry boxes for colour, field order, clean aperture and HDR metadata (`CodecField`, `NotRepresentable`), and for WebM video the `Colour` element and `SegmentUID`
-(the validator the muxer is checked with rejects them there). `Changes` notes that BlockAdditions, interlacing and stereo mode are not written.
+(the validator the muxer is checked with rejects them there). The colour codes and range of a `colr` box are still written, as the `Colour` element of a Matroska (not WebM) output, although the box is listed. `Changes` notes that BlockAdditions, interlacing and stereo mode are not written.
 
 ## Choosing and dropping tracks
 

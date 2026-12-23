@@ -4,10 +4,14 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ## [Unreleased]
 
+## [1.2.0] - YYYY-MM-DD
+
+`Duration` changes for MP4-family files with edit lists or gapless tags: a track's duration, and in some files the file's, is now what is played rather than what is stored. See Changed.
+
 ### Added
 
 - `MediaTrack.MediaDuration`: the length of the stored media, before edit lists and gapless trimming.
-- Matroska and WebM `Colour`: the whole element, HDR metadata included, as `MatroskaTrackEntry.Video.Colour`; its colour codes and range as `VideoTrackInfo.Color`, which `MediaTrack.DescribeCodec()` reports when the codec's configuration signals none (it then returns a description where it returned null). Remuxing to Matroska keeps them.
+- Matroska and WebM `Colour`: the whole element, HDR metadata included, as `MatroskaTrackEntry.Video.Colour`; its colour codes and range as `VideoTrackInfo.Color`, which `MediaTrack.DescribeCodec()` reports when the codec's configuration signals none (it then returns a description where it returned null). Remuxing to Matroska writes the colour codes and range (not in WebM output); the HDR metadata and the other fields of the element are not written.
 - MP4 and QuickTime `colr` (`nclx`, `nclc`): its colour codes and range as `VideoTrackInfo.Color`, reported by `MediaTrack.DescribeCodec()` when the codec's configuration signals none.
 - `SegmentParser.LastBlockAdditional`: the BlockAdditional of the current packet, such as the alpha plane of WebM video.
 
