@@ -1,0 +1,52 @@
+name: quick
+
+# One Linux check for other branches; ci.yml runs the full checks.
+on:
+  push:
+    branches-ignore: [main, 'ci-check/**', 'release/**']
+    paths-ignore: ['**/README.md', 'docs/**']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+  DOTNET_NOLOGO: '1'
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  quick:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      # Actions are pinned by commit.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Build output goes outside the checkout, as it does locally; the runner context is only available inside steps.
+      - name: Keep build output out of the checkout
+        run: echo "ONEMEDIA_SCRATCH=$RUNNER_TEMP/scratch" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6.0.0
+        with:
+          global-json-file: global.json
+      - name: Install the WebAssembly workload
+        # The solution includes the browser-wasm smoke app, which needs the wasm-tools workload to build.
+        run: dotnet workload install wasm-tools
+      - name: Restore
+        run: dotnet restore OneMedia.slnx
+      - name: Build
+        run: dotnet build OneMedia.slnx -c Release --no-restore
+      - name: Test
+        run: dotnet test --solution OneMedia.slnx -c Release --no-build
+      - name: Compile the C# snippets of the README and the migration pages as pasted
+        # tools/snippets/extract.py turns every fenced csharp block into its own file (a block that is only a fragment is skipped with a stated reason).
+        run: |
+          python3 tools/snippets/extract.py .
+          dotnet build samples/OneMedia.Snippets -c Release
