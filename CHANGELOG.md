@@ -4,7 +4,7 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ## [Unreleased]
 
-## [1.3.0] - YYYY-MM-DD
+## [1.3.0] - 2026-12-23
 
 ### Added
 
