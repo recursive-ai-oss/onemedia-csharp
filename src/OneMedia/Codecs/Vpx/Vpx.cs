@@ -292,7 +292,8 @@ public sealed class VpCodecConfigurationRecord
     public static bool TryParse(ReadOnlySpan<byte> data, out VpCodecConfigurationRecord? record)
     {
         record = null;
-        if (data.Length < 12 || data[0] != 1)
+        // The record ends with codecInitializationDataSize and that many bytes, which must be there.
+        if (data.Length < 12 || data[0] != 1 || ((data[10] << 8) | data[11]) > data.Length - 12)
         {
             return false;
         }

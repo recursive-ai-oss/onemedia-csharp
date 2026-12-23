@@ -35,6 +35,13 @@ And for all files:
 - A remux report no longer lists a `colr` box whose colour codes are written to Matroska, and it now lists the colour a source container states that does not arrive in the output, including Matroska HDR metadata.
 - The MPEG-TS muxer writes the three-letter code of a tag such as `pt-BR` (`por`; a transport stream has no place for the region), and the Matroska muxer writes that code in `Language` beside the tag in `LanguageBCP47`, instead of `und`.
 - The MP4 and QuickTime muxer writes a language that is more than a three-letter code, such as `pt-BR`, as an extended language tag (`elng`) with the matching three-letter code (`por`) in the media header, instead of `und`.
+- Seeking a Matroska or WebM file starts its video at a keyframe at or before the target where the Cues or Clusters do not begin with one, as in files without Cues: it looks back up to 128 index points or 32 MiB.
+- Seeking a Matroska or WebM file whose Cues begin past the target, such as one with a single late entry, starts from the first Cluster instead of jumping forward to that entry.
+- After a seek in a Matroska or WebM file, sound starts at or before the target: a packet stored ahead of the keyframe is no longer dropped.
+- A Matroska or WebM Cue that points inside a Cluster no longer leaves a seek with nothing to read: the index is set aside and the Clusters are used.
+- A Matroska header stripping whose scope includes the private data is now undone in the codec configuration too, not only in the frames.
+- `VpCodecConfigurationRecord.TryParse` rejects a record whose stated initialization data runs past its end.
+- H.264 `SequenceParameterSet.Log2MaxPicOrderCntLsb` is 0, as documented, when `pic_order_cnt_type` is 1 or 2; it was 4.
 - On Windows, reading packets from a file opened with `FileMediaSource` no longer allocates on each read of the file.
 
 ## [1.1.0] - 2026-12-22

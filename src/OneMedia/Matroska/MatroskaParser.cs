@@ -383,6 +383,13 @@ internal static class MatroskaParser
                 encrypted = true;
             }
 
+            // Scope bit 2: the header was stripped from the CodecPrivate too.
+            if ((e.Scope & 2) != 0 && e.Type == 0 && e.CompressionAlgorithm == 3 && !e.CompressionSettings.IsEmpty && codecPrivate.Length > 0
+                && e.CompressionSettings.Length <= MaxStrippedHeader)
+            {
+                codecPrivate = (byte[])[.. e.CompressionSettings.Span, .. codecPrivate];
+            }
+
             if ((e.Scope & 1) == 0)
             {
                 continue;

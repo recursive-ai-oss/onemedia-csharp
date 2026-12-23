@@ -31,6 +31,9 @@ internal sealed class MatroskaReader
 
         public bool Enabled { get; set; }
 
+        // Blocks of this video track before this file offset are passed over: a seek landed on the keyframe there.
+        public long SkipBefore { get; set; }
+
         public byte[] Prefix { get; init; } = [];
 
         public bool Zlib { get; init; }
@@ -1203,7 +1206,7 @@ internal sealed class MatroskaReader
         }
 
         TrackState state = _states[trackIndex];
-        if (!state.Enabled)
+        if (!state.Enabled || _blkFileOffset < state.SkipBefore)
         {
             return;
         }
@@ -1529,6 +1532,11 @@ internal sealed class MatroskaReader
             return MediaTime.Unknown;
         }
 
+        foreach (TrackState s in _states)
+        {
+            s.SkipBefore = 0;
+        }
+
         if (!_seekPointsLoaded)
         {
             await LoadSeekPointsAsync(ct).ConfigureAwait(false);
@@ -1580,63 +1588,119 @@ internal sealed class MatroskaReader
             return MediaTime.Unknown;
         }
 
-        if (mode == SeekMode.PreviousKeyframe && _cueTrack >= 0 && !_states[_cueTrack].Enabled)
+        // A position that names no Cluster would leave the reader inside one, reading nothing: such an index is not used at all.
+        if (_cueTrack >= 0)
         {
-            index = await StepBackForEnabledAsync(index, target, ct).ConfigureAwait(false);
+            _in.SeekTo(_seekPositions[index]);
+            ElementHeader at = await PeekHeaderAsync(ct).ConfigureAwait(false);
+            if (at.Status != HeaderStatus.Ok || at.Id != MatroskaIds.Cluster)
+            {
+                _defects.Add(DefectKind.Inconsistent, DefectSeverity.Warning, _seekPositions[index], "A Cue points at something that is not a Cluster; seek points come from the Clusters instead.");
+                _cueTrack = -1;
+                await WalkClustersAsync(ct).ConfigureAwait(false);
+                return await SeekAsync(target, mode, ct).ConfigureAwait(false);
+            }
+        }
+
+        if (mode == SeekMode.PreviousKeyframe)
+        {
+            index = await LandAsync(index, target, ct).ConfigureAwait(false);
         }
 
         _in.SeekTo(_seekPositions[index]);
         return Clock.Time(_seekTimes[index]);
     }
 
-    // The seek table is another track's (a WebM file usually has Cues for its video only), so the Cluster it names may start the track being
-    // read after the target. Read from there to its first audio or video packet and go back a Cue when that is too late. The look is bounded:
-    // no further than the next Cluster the Cues name, and two steps back.
-    private async ValueTask<int> StepBackForEnabledAsync(int index, MediaTime target, CancellationToken ct)
+    // How far back a seek looks for a keyframe: enough for a long group of pictures, and a bound on what a file that marks none can cost.
+    private const int MaxKeyframeSteps = 128;
+    private const long MaxKeyframeSpan = 32L << 20;
+
+    // A Cue or a Cluster start need not begin with a keyframe: a file without Cues lists every Cluster, and an index can be off. Read from the
+    // point chosen and go back while a video track being read has no keyframe there at or before the target; then, at most two points more,
+    // while the sound starts after it. The pictures ahead of the keyframe are passed over.
+    private async ValueTask<int> LandAsync(int index, MediaTime target, CancellationToken ct)
     {
-        bool any = false;
-        for (int i = 0; i < _states.Length; i++)
+        long[] keyframes = new long[_states.Length];
+        int at = index;
+        bool found = false;
+        for (int steps = 0; steps < MaxKeyframeSteps && at >= 0 && _seekPositions[index] - _seekPositions[at] <= MaxKeyframeSpan; steps++)
         {
-            any |= _states[i].Enabled && Tracks[i].Kind is TrackKind.Audio or TrackKind.Video;
+            if (await StartsByAsync(at, TrackKind.Video, target, keyframes, ct).ConfigureAwait(false))
+            {
+                found = true;
+                break;
+            }
+
+            at = PreviousPoint(at);
         }
 
-        for (int steps = 0; any && steps < 2; steps++)
+        if (!found)
         {
-            long position = _seekPositions[index];
-            int previous = index - 1;
-            while (previous >= 0 && _seekPositions[previous] == position)
-            {
-                previous--;
-            }
+            // Nothing marked as a keyframe within reach: the point the index gave is the best there is.
+            at = index;
+            Array.Clear(keyframes);
+        }
 
-            if (previous < 0)
+        for (int steps = 0, sound = at; steps <= 2 && sound >= 0; steps++, sound = PreviousPoint(sound))
+        {
+            if (await StartsByAsync(sound, TrackKind.Audio, target, keyframes, ct).ConfigureAwait(false))
             {
+                at = sound;
                 break;
             }
+        }
 
-            int next = index + 1;
-            while (next < _seekPositions.Length && _seekPositions[next] <= position)
-            {
-                next++;
-            }
-
-            if (await StartsByAsync(position, next < _seekPositions.Length ? _seekPositions[next] : long.MaxValue, target, ct).ConfigureAwait(false))
-            {
-                break;
-            }
-
-            index = previous;
+        for (int i = 0; i < _states.Length; i++)
+        {
+            _states[i].SkipBefore = keyframes[i];
         }
 
         _frameCount = 0;
         _frameIndex = 0;
         _inCluster = false;
-        return index;
+        return at;
     }
 
-    // Whether the first enabled audio or video packet from the Cluster at position, looking no further than limit, is at or before target.
-    private async ValueTask<bool> StartsByAsync(long position, long limit, MediaTime target, CancellationToken ct)
+    // The nearest earlier point in another place, or -1.
+    private int PreviousPoint(int index)
     {
+        int previous = index - 1;
+        while (previous >= 0 && _seekPositions[previous] >= _seekPositions[index])
+        {
+            previous--;
+        }
+
+        return previous;
+    }
+
+    // Whether every enabled track of the kind starts by the target when read from a point: video with a keyframe (whose offset is noted),
+    // sound with any packet. Looks no further than the next point.
+    private async ValueTask<bool> StartsByAsync(int point, TrackKind kind, MediaTime target, long[] keyframes, CancellationToken ct)
+    {
+        long position = _seekPositions[point];
+        int next = point + 1;
+        while (next < _seekPositions.Length && _seekPositions[next] <= position)
+        {
+            next++;
+        }
+
+        long limit = next < _seekPositions.Length ? _seekPositions[next] : long.MaxValue;
+        bool[] waiting = new bool[_states.Length];
+        int left = 0;
+        for (int i = 0; i < _states.Length; i++)
+        {
+            if (_states[i].Enabled && Tracks[i].Kind == kind)
+            {
+                waiting[i] = true;
+                left++;
+            }
+        }
+
+        if (left == 0)
+        {
+            return true;
+        }
+
         _frameCount = 0;
         _frameIndex = 0;
         _inCluster = false;
@@ -1646,10 +1710,32 @@ internal sealed class MatroskaReader
             while (_frameIndex < _frameCount)
             {
                 EmitFrame();
-                if (Tracks[CurrentInfo.TrackIndex].Kind is TrackKind.Audio or TrackKind.Video)
+                int track = CurrentInfo.TrackIndex;
+                if (!waiting[track])
                 {
-                    MediaTime time = CurrentInfo.Pts.IsKnown ? CurrentInfo.Pts : CurrentInfo.Dts;
-                    return !time.IsKnown || time <= target;
+                    continue;
+                }
+
+                MediaTime time = CurrentInfo.Pts.IsKnown ? CurrentInfo.Pts : CurrentInfo.Dts;
+                if (time.IsKnown && time > target)
+                {
+                    return false;
+                }
+
+                if (kind == TrackKind.Video)
+                {
+                    if ((CurrentInfo.Flags & PacketAttributes.Keyframe) == 0)
+                    {
+                        continue;
+                    }
+
+                    keyframes[track] = _blkFileOffset;
+                }
+
+                waiting[track] = false;
+                if (--left == 0)
+                {
+                    return true;
                 }
             }
 
@@ -1737,6 +1823,12 @@ internal sealed class MatroskaReader
         }
 
         points.Sort((a, b) => a.Time != b.Time ? a.Time.CompareTo(b.Time) : a.Position.CompareTo(b.Position));
+
+        // An index need not name the first Cluster; without a point for it, a target before the first entry would jump forward to it.
+        if (points[0].Position > _firstClusterPos)
+        {
+            points.Insert(0, (Math.Min(0, points[0].Time), _firstClusterPos));
+        }
         _seekTimes = new long[points.Count];
         _seekPositions = new long[points.Count];
         for (int i = 0; i < points.Count; i++)
