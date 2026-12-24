@@ -7,9 +7,10 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 ### Fixed
 
 - A crafted MP4 file whose sample table points many large samples at the same bytes could be read many times over (gigabytes
-  of reads for a file of a few megabytes), in 1.3.1 and earlier. Such a track now ends, with the `isobmff.sample-reuse` defect.
+  of reads for a file of a few megabytes), in 1.3.1 and earlier. A track that takes
+  more than twice the bytes it covers, plus 64 KiB, now ends, with the `isobmff.sample-reuse` defect.
 - A crafted MP4 file with many tracks on the same bytes could be read hundreds of times over, in 1.3.1 and earlier. Tracks that
-  together use more than eight times the bytes they cover now end, with the same defect.
+  together use more than eight times the bytes they cover, plus 64 KiB, now end, with the same defect.
 - A crafted MP4 file with small samples scattered through it could make reading ahead fetch a thousand times its size, in 1.3.1
   and earlier. Reading ahead now stops when little of what it fetched is used.
 - A crafted Matroska file could give tens of millions of empty packets, and gigabytes of packet data, from one megabyte, in

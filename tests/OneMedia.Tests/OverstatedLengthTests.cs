@@ -452,8 +452,8 @@ public class OverstatedLengthTests
         using IsoBmffDemuxer demuxer = IsoBmffDemuxer.Open(new MemoryMediaSource(file));
         for (int pass = 0; pass < 2; pass++)
         {
-            // Four megabytes beyond twice the bytes used.
-            Assert.InRange(Lines(demuxer).Count, 60, 80);
+            // 64 KiB beyond twice the bytes used.
+            Assert.InRange(Lines(demuxer).Count, 2, 4);
             demuxer.Seek(MediaTime.Zero);
         }
 

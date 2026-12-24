@@ -112,8 +112,8 @@ public class DemuxCostTests
                 bytes += p.Data.Length;
             }
 
-            // Four megabytes beyond eight times the bytes used, which end with the one chunk.
-            Assert.InRange(bytes, 4 << 20, (4 << 20) + (8 * (chunk + Size)) + Size);
+            // 64 KiB beyond eight times the bytes used, which end with the one chunk.
+            Assert.InRange(bytes, 64 << 10, (64 << 10) + (8 * (chunk + Size)) + Size);
             demuxer.Seek(MediaTime.Zero);
         }
 

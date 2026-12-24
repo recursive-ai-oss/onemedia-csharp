@@ -969,7 +969,9 @@ internal sealed class IsoBmffEngine
         Fragment.EndTrack(trackIndex);
     }
 
-    private const long SharedBytes = 4 << 20; // allowed beyond twice the file, for muxers that store a repeated sample once
+    // Allowed beyond twice the file, for muxers that store a repeated sample once. Kept small: a sample can hold many frames of almost no bytes
+    // (AMR), so that a few megabytes of shared bytes are hours of audio to decode.
+    private const long SharedBytes = 64 << 10;
     private const int SharingTracks = 8; // how many times over the tracks together may use the same bytes
     private long _readCount, _readBytes, _readEnd; // the same as a track's, over all tracks
 
