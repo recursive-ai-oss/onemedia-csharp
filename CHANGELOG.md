@@ -8,6 +8,8 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 - A crafted MP4 file whose sample table points many large samples at the same bytes could be read many times over (gigabytes
   of reads for a file of a few megabytes), in 1.3.1 and earlier. Such a track now ends, with the `isobmff.sample-reuse` defect.
+- A crafted MP4 file with many tracks on the same bytes could be read hundreds of times over, in 1.3.1 and earlier. Tracks that
+  together use more than eight times the bytes they cover now end, with the same defect.
 
 ### Changed
 

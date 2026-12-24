@@ -970,11 +970,13 @@ internal sealed class IsoBmffEngine
     }
 
     private const long SharedBytes = 4 << 20; // allowed beyond twice the file, for muxers that store a repeated sample once
+    private const int SharingTracks = 8; // how many times over the tracks together may use the same bytes
+    private long _readCount, _readBytes, _readEnd; // the same as a track's, over all tracks
 
     /// <summary>
     /// Counts a packet whose bytes were read. Samples of a track with data of their own cannot outnumber, nor add up to more than, the bytes up
-    /// to where the furthest of them ends; samples that share bytes can, without end where the source overstates its length. False ends the track. Counted per track:
-    /// tracks may well share their media data.
+    /// to where the furthest of them ends; samples that share bytes can, without end where the source overstates its length. False ends the track. Tracks may well
+    /// share their media data, so each is counted alone, and all together only against <see cref="SharingTracks"/> times those bytes; past that every track ends.
     /// </summary>
     public bool CountRead(in PacketInfo info)
     {
@@ -986,12 +988,22 @@ internal sealed class IsoBmffEngine
         TrackState s = States[info.TrackIndex];
         s.ReadEnd = Math.Max(s.ReadEnd, info.SourceRange.Offset + info.Size);
         s.ReadBytes += info.Size;
-        if (++s.ReadCount <= s.ReadEnd && s.ReadBytes <= 2 * s.ReadEnd + SharedBytes)
+        _readEnd = Math.Max(_readEnd, s.ReadEnd);
+        _readBytes += info.Size;
+        bool together = ++_readCount <= SharingTracks * _readEnd && _readBytes <= SharingTracks * _readEnd + SharedBytes;
+        if (++s.ReadCount <= s.ReadEnd && s.ReadBytes <= 2 * s.ReadEnd + SharedBytes && together)
         {
             return true;
         }
 
-        EndTrack(info.TrackIndex);
+        for (int i = 0; i < States.Length; i++)
+        {
+            if (!together || i == info.TrackIndex)
+            {
+                EndTrack(i);
+            }
+        }
+
         _defects.Add(DefectKind.Inconsistent, DefectSeverity.Error, info.SourceRange.Offset, "Samples use the same bytes over and over; the track ends here.", "isobmff.sample-reuse");
         return false;
     }
@@ -1128,6 +1140,8 @@ internal sealed class IsoBmffEngine
         {
             s.ReadCount = s.ReadBytes = s.ReadEnd = 0;
         }
+
+        _readCount = _readBytes = _readEnd = 0;
 
         TrackState? primary = null;
         foreach (TrackState s in States)
