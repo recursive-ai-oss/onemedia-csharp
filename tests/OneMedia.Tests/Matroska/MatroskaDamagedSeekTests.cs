@@ -31,6 +31,8 @@ public class MatroskaDamagedSeekTests
 
     private static byte[] Picture(short time, bool key, int size) => Simple(1, time, (byte)(key ? 0x80 : 0), new byte[size]);
 
+    private static byte[] Picture2(short time, bool key, int size) => Simple(2, time, (byte)(key ? 0x80 : 0), new byte[size]);
+
     // A file whose index, after the tracks, holds the given times and positions; positions count from the first Cluster.
     private static byte[] Indexed(byte[] tracks, byte[] clusters, params (int Time, int At)[] points)
     {
@@ -96,6 +98,29 @@ public class MatroskaDamagedSeekTests
         demuxer.Seek(new MediaTime(2005, 1000));
         Assert.True(demuxer.TryReadPacket(out PacketView p));
         Assert.Equal((new MediaTime(1500, 1000), true), (p.Info.Pts, (p.Info.Flags & PacketAttributes.Keyframe) != 0));
+    }
+
+    // One video track has its keyframe past the third point's place and the other only before the second's: the step back from the second
+    // point stops there, and must still count the first track's keyframe.
+    [Fact]
+    public void AnIndexOutOfOrderDoesNotHideKeyframesOfTwoVideoTracks()
+    {
+        byte[] c0 = ClusterElement(0, Picture(0, false, 100), Picture2(0, true, 100));
+        byte[] c1 = ClusterElement(1000, Picture(0, true, 100), Picture2(0, false, 100));
+        byte[] c2 = ClusterElement(1500, Picture(0, false, 100), Picture2(0, false, 100));
+        byte[] c3 = ClusterElement(3000, Picture(0, false, 100), Picture2(0, false, 100));
+        int at1 = c0.Length, at2 = at1 + c1.Length, at3 = at2 + c2.Length;
+        byte[] tracks = TracksElement(Track(1, 1, "V_VP8"), Track(2, 1, "V_VP8"));
+        byte[] file = Indexed(tracks, Cat(c0, c1, c2, c3), (0, 0), (1000, at2), (2000, at1), (2500, at3));
+        using MatroskaDemuxer demuxer = MatroskaDemuxer.Open(new MemoryMediaSource(file));
+        demuxer.Seek(new MediaTime(2005, 1000));
+        var first = new SortedDictionary<int, (long, bool)>();
+        while (first.Count < 2 && demuxer.TryReadPacket(out PacketView p))
+        {
+            first.TryAdd(p.Info.TrackIndex, (p.Info.Pts.Ticks, (p.Info.Flags & PacketAttributes.Keyframe) != 0));
+        }
+
+        Assert.Equal([(1000L, true), (0L, true)], first.Values);
     }
 
     [Fact]
