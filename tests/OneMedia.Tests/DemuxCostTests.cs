@@ -69,4 +69,31 @@ public class DemuxCostTests
 
         Assert.Contains(demuxer.Defects, d => d.Code == "isobmff.sample-reuse");
     }
+
+    [Fact]
+    public void ScatteredSmallSamplesDoNotHaveAWindowReadForEach()
+    {
+        const int Samples = 3000, Places = 64, Step = 16 << 10;
+        TrackSpec[] specs = [new TrackSpec { SampleCount = Samples, SamplesPerChunk = 1, SizeOf = _ => 1 }];
+        byte[] built = Build(specs, moovFirst: true).ToArray(specs);
+        byte[] file = new byte[built.Length + (Places * Step)];
+        built.CopyTo(file, 0);
+        int table = built.AsSpan().IndexOf("stco"u8) + 12;
+        for (int i = 0; i < Samples; i++)
+        {
+            BinaryPrimitives.WriteUInt32BigEndian(file.AsSpan(table + (4 * i)), (uint)(built.Length + (i % Places * Step)));
+        }
+
+        var source = new CountingSource(file);
+        using IsoBmffDemuxer demuxer = IsoBmffDemuxer.Open(source);
+        long before = source.BytesRead;
+        int packets = 0;
+        while (demuxer.TryReadPacket(out _))
+        {
+            packets++;
+        }
+
+        Assert.Equal(Samples, packets);
+        Assert.InRange(source.BytesRead - before, Samples, (4 << 20) + (4 * Samples) + (64 << 10));
+    }
 }

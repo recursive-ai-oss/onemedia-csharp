@@ -10,6 +10,8 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
   of reads for a file of a few megabytes), in 1.3.1 and earlier. Such a track now ends, with the `isobmff.sample-reuse` defect.
 - A crafted MP4 file with many tracks on the same bytes could be read hundreds of times over, in 1.3.1 and earlier. Tracks that
   together use more than eight times the bytes they cover now end, with the same defect.
+- A crafted MP4 file with small samples scattered through it could make reading ahead fetch a thousand times its size, in 1.3.1
+  and earlier. Reading ahead now stops when little of what it fetched is used.
 
 ### Changed
 

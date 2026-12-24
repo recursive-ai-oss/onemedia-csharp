@@ -10,7 +10,8 @@ namespace RecursiveAI.OneMedia.IsoBmff;
 /// reading one stream of an interleaved file does not fetch much of the others. After a jump the first window is as long as the run
 /// just finished (one chunk of an interleaved track is about as long as the next), so a chunk costs one read rather than a climb
 /// from the smallest window. Samples larger than half the largest window
-/// bypass it. The window is rented from the shared pool on first use and returned by <see cref="Release"/>, so opening and
+/// bypass it. Where what has been read ahead over time is far more than what was asked for (small samples scattered so that no window
+/// is used again), reads stop looking ahead. The window is rented from the shared pool on first use and returned by <see cref="Release"/>, so opening and
 /// reading allocate nothing of their own.
 /// </summary>
 internal sealed class PayloadReadAhead
@@ -21,6 +22,10 @@ internal sealed class PayloadReadAhead
     // Bytes skipped between two reads that still count as "continuing": the window simply reads through the gap.
     private const int ContinueGap = 4 * 1024;
 
+    // Reading ahead stops while the windows fetched add up to more than this many times the bytes served, plus the slack.
+    private const int Waste = 4;
+    private const long WasteSlack = 4 << 20;
+
     private byte[]? _window;
     private long _start = -1;
     private int _count;
@@ -28,6 +33,7 @@ internal sealed class PayloadReadAhead
     private long _lastEnd = -1;
     private long _runStart = -1; // where the current run of contiguous reads began
     private bool _released;
+    private long _fetched, _served;
 
     /// <summary>Reads like <see cref="IMediaSource.Read"/>: fills <paramref name="destination"/> from <paramref name="offset"/> and returns how many bytes were available.</summary>
     /// <param name="source">The file.</param>
@@ -63,13 +69,16 @@ internal sealed class PayloadReadAhead
                 _runStart = offset;
             }
 
-            _count = source.Read(offset, window.AsSpan(0, Math.Max(_size, destination.Length)), cancellationToken);
+            int ahead = _fetched > (Waste * _served) + WasteSlack ? destination.Length : Math.Max(_size, destination.Length);
+            _count = source.Read(offset, window.AsSpan(0, ahead), cancellationToken);
+            _fetched += _count;
             _start = offset;
         }
 
         long relative = offset - _start;
         int n = (int)Math.Max(0, Math.Min(destination.Length, _count - relative));
         window.AsSpan((int)relative, n).CopyTo(destination);
+        _served += n;
         _lastEnd = offset + n;
         return n;
     }
