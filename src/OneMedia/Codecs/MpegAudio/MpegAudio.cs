@@ -136,6 +136,12 @@ public readonly record struct MpegAudioVbrHeader(bool IsVbri, bool IsCbr, long F
         bool mono = h.ChannelMode == 3;
         int side = h.Version == 3 ? (mono ? 17 : 32) : (mono ? 9 : 17);
         int at = 4 + (h.HasCrc ? 2 : 0) + side;
+        // LAME writes the tag where it would be without a CRC, whatever the header says.
+        if (h.HasCrc && frame.Length >= 4 + side + 4 && (frame.Slice(4 + side, 4).SequenceEqual("Xing"u8) || frame.Slice(4 + side, 4).SequenceEqual("Info"u8)))
+        {
+            at = 4 + side;
+        }
+
         if (frame.Length >= at + 4 && (frame.Slice(at, 4).SequenceEqual("Xing"u8) || frame.Slice(at, 4).SequenceEqual("Info"u8)))
         {
             bool cbr = frame[at] == (byte)'I';

@@ -159,6 +159,45 @@ public class Mp3TrackTests
         AssertDecodes(decoder, expected);
     }
 
+    // A rip or a recording may start inside a frame: what precedes the first good frame is left out, and the rest decodes.
+    [Theory]
+    [InlineData("clip.mka")]
+    [InlineData("clip.mp4")]
+    public void ADamagedFirstFrameDoesNotLoseTheTrack(string name)
+    {
+        byte[] file = File.ReadAllBytes(Fixture(name));
+        int at = file.AsSpan().IndexOf(Frames("clip.mp3")[1]);
+        Assert.True(at >= 0);
+        file[at] = 0;
+        using MediaFile media = MediaFile.Open(new MemoryMediaSource(file));
+        using IAudioDecoder decoder = media.Decode();
+        float[] all = ReadAll(decoder);
+        Assert.InRange(all.Length, 60000, 70000);
+        float[] buffer = new float[1500];
+        foreach (int frame in new[] { 40000, 0, 30000 })
+        {
+            decoder.Seek(frame);
+            int got = 0;
+            while (got < buffer.Length && decoder.Read(buffer.AsSpan(got)) is > 0 and int n)
+            {
+                got += n;
+            }
+
+            Assert.Equal(all.AsSpan(frame, buffer.Length), buffer.AsSpan(0, got));
+        }
+    }
+
+    // LAME leaves the Info tag where it is when the frames carry a CRC.
+    [Fact]
+    public void TheInfoTagOfAProtectedFrameIsFoundWhereLameWritesIt()
+    {
+        byte[] file = File.ReadAllBytes(Fixture("clip.mp3"));
+        file[file.AsSpan().IndexOf(Frames("clip.mp3")[0]) + 1] &= 0xFE; // protection_bit 0: a CRC follows the header
+        using MediaFile media = MediaFile.Open(new MemoryMediaSource(file));
+        using IAudioDecoder decoder = media.Decode();
+        Assert.Equal(66150, decoder.LengthFrames);
+    }
+
     [Fact]
     public void DamagedChunksEndInSamplesOrATypedError()
     {

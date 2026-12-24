@@ -21,6 +21,9 @@ internal sealed class Mp3Units(bool reframe)
     /// <summary>The information frame found among the packets, when there is one.</summary>
     public MpegAudioVbrHeader? Info { get; private set; }
 
+    /// <summary>Whether packets ahead of the first frame header were left out: a file may start inside a frame or with a damaged one.</summary>
+    public bool Dropped { get; private set; }
+
     /// <summary>Forgets an unfinished frame, after a seek.</summary>
     public void Reset() => _carry = 0;
 
@@ -58,6 +61,12 @@ internal sealed class Mp3Units(bool reframe)
                 // The frames that shared its packet start where it ended.
                 info = info with { Pts = Later(Stamp(info), header.SamplesPerFrame, header.SampleRate), Dts = MediaTime.Unknown };
             }
+        }
+
+        else if (First is null)
+        {
+            Dropped = true; // OneAudio's decoder has to be given a frame first
+            return false;
         }
 
         _audio = true;

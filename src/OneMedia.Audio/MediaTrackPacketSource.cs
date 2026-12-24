@@ -135,6 +135,7 @@ public sealed class MediaTrackPacketSource : global::OneAudio.IPacketSource
     private bool _held;
     private bool _disposed;
     private Mp3Units? _mp3;
+    private MediaTime _from = MediaTime.Unknown; // where the first good MP3 frame is, when damaged packets precede it
 
     private MediaTrackPacketSource(IDemuxer demuxer, MediaTrack track, bool ownsDemuxer, global::OneAudio.CodecId codec, byte[][] headers, ReadOnlyMemory<byte> config, int rate, int channels, int priming, long length)
     {
@@ -331,6 +332,11 @@ public sealed class MediaTrackPacketSource : global::OneAudio.IPacketSource
 
         (int priming, long length) = Mp3TrimOf(demuxer, track, header, units.Info, stored);
         MediaTrackPacketSource source = new(demuxer, track, ownsDemuxer, global::OneAudio.CodecId.Mp3, [], default, header.SampleRate, header.Channels, priming, length) { _mp3 = units };
+        if (any && units.Dropped)
+        {
+            source._from = StampOf(probe._heldInfo); // left out after a seek too, so that positions agree
+        }
+
         if (any)
         {
             (source._held, source._heldData, source._heldLength, source._heldInfo) = (true, probe._heldData, probe._heldLength, probe._heldInfo);
@@ -587,7 +593,7 @@ public sealed class MediaTrackPacketSource : global::OneAudio.IPacketSource
             {
                 info = view.Info;
                 data = view.Data;
-                if (_mp3 is null || _mp3.Take(ref info, ref data))
+                if (_mp3 is null || (_mp3.Take(ref info, ref data) && !(_from.IsKnown && StampOf(info).IsKnown && StampOf(info) < _from)))
                 {
                     return true;
                 }
