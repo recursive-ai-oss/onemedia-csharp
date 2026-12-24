@@ -11,7 +11,7 @@ internal sealed class TrackState
 {
     public int Unreadable; // samples in a row that could not be delivered
 
-    public long ReadCount, ReadEnd; // packets with data read since the last seek, and where the furthest of them ends
+    public long ReadCount, ReadBytes, ReadEnd; // packets with data read since the last seek, their bytes, and where the furthest ends
 
     public required IsoTrack Track { get; init; }
 
@@ -969,9 +969,11 @@ internal sealed class IsoBmffEngine
         Fragment.EndTrack(trackIndex);
     }
 
+    private const long SharedBytes = 4 << 20; // allowed beyond twice the file, for muxers that store a repeated sample once
+
     /// <summary>
-    /// Counts a packet whose bytes were read. Samples of a track with data of their own cannot outnumber the bytes up to where the furthest of
-    /// them ends; samples that share bytes can, without end where the source overstates its length. False ends the track. Counted per track:
+    /// Counts a packet whose bytes were read. Samples of a track with data of their own cannot outnumber, nor add up to more than, the bytes up
+    /// to where the furthest of them ends; samples that share bytes can, without end where the source overstates its length. False ends the track. Counted per track:
     /// tracks may well share their media data.
     /// </summary>
     public bool CountRead(in PacketInfo info)
@@ -983,7 +985,8 @@ internal sealed class IsoBmffEngine
 
         TrackState s = States[info.TrackIndex];
         s.ReadEnd = Math.Max(s.ReadEnd, info.SourceRange.Offset + info.Size);
-        if (++s.ReadCount <= s.ReadEnd)
+        s.ReadBytes += info.Size;
+        if (++s.ReadCount <= s.ReadEnd && s.ReadBytes <= 2 * s.ReadEnd + SharedBytes)
         {
             return true;
         }
@@ -1123,7 +1126,7 @@ internal sealed class IsoBmffEngine
         // Reading starts over from where the seek lands.
         foreach (TrackState s in States)
         {
-            s.ReadCount = s.ReadEnd = 0;
+            s.ReadCount = s.ReadBytes = s.ReadEnd = 0;
         }
 
         TrackState? primary = null;

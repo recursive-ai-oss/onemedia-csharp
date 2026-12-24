@@ -4,6 +4,11 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ## [Unreleased]
 
+### Fixed
+
+- A crafted MP4 file whose sample table points many large samples at the same bytes could be read many times over (gigabytes
+  of reads for a file of a few megabytes), in 1.3.1 and earlier. Such a track now ends, with the `isobmff.sample-reuse` defect.
+
 ### Changed
 
 - OneMedia.Audio decodes MP3 tracks with OneAudio 1.11.0's MP3 packet decoder, like other codecs: seeking works and is sample-exact, the

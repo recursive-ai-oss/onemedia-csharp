@@ -436,6 +436,30 @@ public class OverstatedLengthTests
         Assert.DoesNotContain(demuxer.Defects, d => d.Code == "isobmff.sample-reuse");
     }
 
+    // Every chunk at the same place: each sample lies in the file, and together they would have a small part of it read many times over.
+    [Fact]
+    public void SamplesThatShareLargeStretchesOfBytesEndTheTrack()
+    {
+        const int Samples = 300, Size = 64 * 1024;
+        TrackSpec[] specs = [new TrackSpec { SampleCount = Samples, SamplesPerChunk = 1, SizeOf = i => Size - (i & 1) }];
+        byte[] file = Build(specs, moovFirst: false).ToArray(specs);
+        int table = file.AsSpan().IndexOf("stco"u8) + 12;
+        for (int i = 1; i < Samples; i++)
+        {
+            file.AsSpan(table, 4).CopyTo(file.AsSpan(table + 4 * i));
+        }
+
+        using IsoBmffDemuxer demuxer = IsoBmffDemuxer.Open(new MemoryMediaSource(file));
+        for (int pass = 0; pass < 2; pass++)
+        {
+            // Four megabytes beyond twice the bytes used.
+            Assert.InRange(Lines(demuxer).Count, 60, 80);
+            demuxer.Seek(MediaTime.Zero);
+        }
+
+        Assert.Contains(demuxer.Defects, d => d.Code == "isobmff.sample-reuse");
+    }
+
     // Sizes the source does not hold are not sizes of zero.
     [Fact]
     public void ASampleSizeTableThatCannotBeReadEndsTheTrack()
