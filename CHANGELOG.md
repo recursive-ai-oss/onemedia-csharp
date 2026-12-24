@@ -4,11 +4,16 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ## [Unreleased]
 
-### Fixed
+## [1.4.0] - 2026-12-25
 
-- A crafted MP4 file whose sample table points many large samples at the same bytes could be read many times over (gigabytes
-  of reads for a file of a few megabytes), in 1.3.1 and earlier. A track that takes
-  more than twice the bytes it covers, plus 64 KiB, now ends, with the `isobmff.sample-reuse` defect.
+### Security
+
+Small crafted files could cost far more reading, memory or processor time than their size justifies. Please update if you open files you do
+not control.
+
+- A crafted MP4 file whose sample table points many samples at the same bytes could be read many times over (gigabytes of
+  reads for a file of a few hundred kilobytes), in 1.3.1 and earlier. A track that takes more than twice the bytes it covers,
+  plus 64 KiB, now ends, with the `isobmff.sample-reuse` defect.
 - A crafted MP4 file with many tracks on the same bytes could be read hundreds of times over, in 1.3.1 and earlier. Tracks that
   together use more than eight times the bytes they cover, plus 64 KiB, now end, with the same defect.
 - A crafted MP4 file with small samples scattered through it could make reading ahead fetch a thousand times its size, in 1.3.1
@@ -24,10 +29,10 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 - A seek in an AVI, ASF or FLV file with the video switched off goes by the sound. Sound stored ahead of the first picture was
   passed over before.
 - The Info tag of an MP3 file whose frames carry a CRC is found where LAME writes it, so its delay and padding are trimmed.
-- OneMedia.Audio decodes MP3 tracks with OneAudio 1.11.0's MP3 packet decoder, like other codecs: seeking works and is sample-exact, the
+- OneMedia.Audio decodes MP3 tracks with OneAudio's MP3 packet decoder, like other codecs: seeking works and is sample-exact, the
   container's edit list, CodecDelay and DiscardPadding are applied, `MediaTrackPacketSource` serves MP3 tracks, and AVI and ASF chunks
   that cut frames are put together. A Matroska file that states a CodecDelay now has that delay trimmed.
-- OneMedia.Audio and the `onemedia` tool use OneAudio 1.11.0.
+- OneMedia.Audio and the `onemedia` tool use OneAudio 1.11.1, a security release.
 
 ## [1.3.1] - 2026-12-24
 
