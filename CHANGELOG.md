@@ -20,6 +20,8 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ### Changed
 
+- A seek in an AVI, ASF or FLV file with the video switched off goes by the sound. Sound stored ahead of the first picture was
+  passed over before.
 - OneMedia.Audio decodes MP3 tracks with OneAudio 1.11.0's MP3 packet decoder, like other codecs: seeking works and is sample-exact, the
   container's edit list, CodecDelay and DiscardPadding are applied, `MediaTrackPacketSource` serves MP3 tracks, and AVI and ASF chunks
   that cut frames are put together. A Matroska file that states a CodecDelay now has that delay trimmed.

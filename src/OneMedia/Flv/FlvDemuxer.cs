@@ -190,6 +190,13 @@ public sealed class FlvDemuxer : IDemuxer, IMetadataProvider
         // Tracks are skipped by the caller ignoring their packets; FLV carries at most one audio and one video track and is read tag by tag anyway.
         if (trackIndex >= 0 && trackIndex < _tracks.Count)
         {
+            if (trackIndex == _video.Track && _disabled[trackIndex] == enabled)
+            {
+                // Seek points are the video's keyframes only while the video is read.
+                _indexBuilt = false;
+                _keyframes.Clear();
+            }
+
             _disabled[trackIndex] = !enabled;
         }
     }
@@ -1053,7 +1060,7 @@ public sealed class FlvDemuxer : IDemuxer, IMetadataProvider
         _indexBuilt = true;
         long saved = _input.Position;
         _input.Seek(_firstTag);
-        bool videoOnly = _video.Track >= 0;
+        bool videoOnly = _video.Track >= 0 && !_disabled[_video.Track];
         Span<byte> first = stackalloc byte[1]; // fixed-size FLV header buffer, at most 11 bytes
         long lastAudioKey = -1;
         while (ReadTagHeader(out TagHeader t, CancellationToken.None))

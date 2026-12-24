@@ -1051,15 +1051,24 @@ internal sealed class AviReader : IDisposable
             throw new NotSupportedException("The source is forward-only; seeking is not possible.");
         }
 
-        int reference = 0;
+        // The first video track being read, else the first track being read: sound may lead the pictures in the file by some chunks,
+        // which a seek by the video index would pass over.
+        int reference = -1;
         for (int i = 0; i < Tracks.Count; i++)
         {
-            if (Tracks[i].Kind == TrackKind.Video)
+            if (_state[i].Enabled && Tracks[i].Kind == TrackKind.Video)
             {
                 reference = i;
                 break;
             }
+
+            if (_state[i].Enabled && reference < 0)
+            {
+                reference = i;
+            }
         }
+
+        reference = Math.Max(0, reference);
 
         // The index states key frames per chunk but not the clocks of the other streams, so seeking walks the chunk headers from
         // the start (one small read each, no payloads) to find the best key frame of the reference stream, then walks again to

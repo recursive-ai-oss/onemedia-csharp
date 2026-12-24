@@ -600,15 +600,23 @@ internal sealed class AsfReader
 
         ResetAssembly();
         _skipTrack = -1;
-        int primary = 0;
+        // The first video track being read, else the first track being read: sound may lead the pictures in the file.
+        int primary = -1;
         for (int i = 0; i < Tracks.Count; i++)
         {
-            if (Tracks[i].Kind == TrackKind.Video)
+            if (_enabled[i] && Tracks[i].Kind == TrackKind.Video)
             {
                 primary = i;
                 break;
             }
+
+            if (_enabled[i] && primary < 0)
+            {
+                primary = i;
+            }
         }
+
+        primary = Math.Max(0, primary);
 
         if (Tracks.Count == 0)
         {
