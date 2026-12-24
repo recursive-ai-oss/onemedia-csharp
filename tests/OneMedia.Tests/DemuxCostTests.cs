@@ -47,6 +47,29 @@ public class DemuxCostTests
         Assert.NotEmpty(demuxer.Defects);
     }
 
+    // Xiph (1) and EBML (3) lacing give a frame of no bytes for one byte of lace header: the header put back must not multiply that.
+    [Theory]
+    [InlineData(1, 256, 0)]
+    [InlineData(3, 256, 0)]
+    [InlineData(1, 30, 256)]
+    [InlineData(3, 30, 256)]
+    public void EmptyLacedFramesDoNotEachGetALongStrippedHeader(int lacing, int stripped, int expected)
+    {
+        // 256 frames: Xiph states 255 sizes of zero; EBML states a first size of zero and 254 differences of zero.
+        byte[] lace = lacing == 1 ? [255, .. new byte[255]] : [255, 0x80, .. Enumerable.Repeat((byte)0xBF, 254)];
+        byte[] encodings = El(0x6D80, El(0x6240, El(0x5034, U(0x4254, 3), El(0x4255, new byte[stripped]))));
+        byte[] file = Film(TracksElement(Track(1, 2, "A_AAC", encodings)), ClusterElement(0, Simple(1, 0, (byte)(0x80 | (lacing << 1)), lace)));
+        using MatroskaDemuxer demuxer = MatroskaDemuxer.Open(new MemoryMediaSource(file));
+        int packets = 0;
+        while (demuxer.TryReadPacket(out PacketView p))
+        {
+            Assert.Equal(stripped, p.Data.Length);
+            packets++;
+        }
+
+        Assert.Equal(expected, packets);
+    }
+
     // Real header stripping removes a few bytes; the bytes are copied in front of every frame.
     [Theory]
     [InlineData(256, 258)]

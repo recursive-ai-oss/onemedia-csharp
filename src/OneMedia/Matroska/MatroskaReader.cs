@@ -1246,6 +1246,13 @@ internal sealed class MatroskaReader
         {
             return;
         }
+        else if ((long)frames * state.Prefix.Length > MaxRestored * (long)(dataStart + dataLength))
+        {
+            // A frame can cost one byte of lace header or less than that: without a bound each would get the whole stripped header back.
+            // Frames that each take a byte of the block never come near it with a header of up to 32 bytes.
+            _defects.Add(DefectKind.Inconsistent, DefectSeverity.Warning, blockOffset, "The stripped headers of a laced block's frames would be many times the block; it is dropped.");
+            return;
+        }
 
         _bTrack = trackIndex;
         // RFC 9559 §11.2: a track's CodecDelay is subtracted from each of its Block timestamps, so the first packet of an Opus or AAC
@@ -1638,6 +1645,9 @@ internal sealed class MatroskaReader
     // How far back a seek looks for a keyframe: enough for a long group of pictures, and a bound on what a file that marks none can cost.
     private const int MaxKeyframeSteps = 128;
     private const long MaxKeyframeSpan = 32L << 20;
+
+    // How many times a laced block's own size the headers put back in front of its frames may add up to.
+    private const int MaxRestored = 32;
 
     // While a seek reads from one point: where it stops, and the bytes of the blocks read that run past it.
     private long _readLimit = long.MaxValue;
