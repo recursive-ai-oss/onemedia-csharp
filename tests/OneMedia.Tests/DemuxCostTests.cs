@@ -60,6 +60,31 @@ public class DemuxCostTests
         Assert.Equal(expected, p.Data.Length);
     }
 
+    // Cue times that go back and forth between the start of the file and its end, and a video track with nothing to resume at.
+    [Fact]
+    public void ASeekThroughAnIndexOutOfOrderDoesNotReadTheSameClustersAgainAndAgain()
+    {
+        byte[] tracks = TracksElement(Track(1, 2, "A_AAC"), Track(2, 1, "V_VP8"));
+        byte[] small = ClusterElement(0);
+        const int Smalls = 64;
+        byte[] big = ClusterElement(100, [.. Enumerable.Repeat(Simple(1, 0, 0x80, new byte[20]), 20_000)]);
+        byte[] info = InfoElement();
+        byte[] index = [];
+        for (int pass = 0; pass < 4; pass++)
+        {
+            long first = info.Length + tracks.Length + index.Length;
+            long last = first + (Smalls * small.Length) + big.Length;
+            byte[] Point(int time, long at) => El(0xBB, U(0xB3, (ulong)time), El(0xB7, U(0xF7, 2), U(0xF1, (ulong)at)));
+            index = El(0x1C53BB6B, [.. Enumerable.Range(0, Smalls).SelectMany(i => new[] { Point(2 * i, first + (i * small.Length)), Point((2 * i) - 1 + 2, last) }).SkipLast(1)]);
+        }
+
+        byte[] file = Ebl.Cat(Header(), SegmentElement([info, tracks, index, .. Enumerable.Repeat(small, Smalls), big, small]));
+        var source = new CountingSource(file);
+        using MatroskaDemuxer demuxer = MatroskaDemuxer.Open(source);
+        demuxer.Seek(new MediaTime(1_000_000, 1));
+        Assert.InRange(source.BytesRead, big.Length, 6L * file.Length);
+    }
+
     [Fact]
     public void TracksThatAllUseTheSameBytesEndTogether()
     {

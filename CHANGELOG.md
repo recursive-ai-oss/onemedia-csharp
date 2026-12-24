@@ -15,6 +15,7 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 - A crafted Matroska file could give tens of millions of empty packets, and gigabytes of packet data, from one megabyte, in
   1.3.1 and earlier. A fixed-size laced block with no frame bytes is now dropped, and header stripping puts back at most 256
   bytes (it was 4096); a track that states more is reported as unsupported.
+- A crafted Matroska file with an index out of order could make one seek read it dozens of times over, in 1.3.1 and earlier.
 
 ### Changed
 

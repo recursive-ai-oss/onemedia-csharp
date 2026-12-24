@@ -1622,6 +1622,7 @@ internal sealed class MatroskaReader
     // How far back a seek looks for a keyframe: enough for a long group of pictures, and a bound on what a file that marks none can cost.
     private const int MaxKeyframeSteps = 128;
     private const long MaxKeyframeSpan = 32L << 20;
+    private const long ResyncAllowance = 64 << 10;
 
     // A Cue or a Cluster start need not begin with a keyframe: a file without Cues lists every Cluster, and an index can be off. Read from the
     // point chosen and go back while a video track being read has no keyframe there at or before the target; then, at most two points more,
@@ -1631,14 +1632,22 @@ internal sealed class MatroskaReader
         long[] keyframes = new long[_states.Length];
         int at = index;
         bool found = false;
+        long tried = long.MaxValue; // where the step before began: what lies from there on has been read
         for (int steps = 0; steps < MaxKeyframeSteps && at >= 0 && _seekPositions[index] - _seekPositions[at] <= MaxKeyframeSpan; steps++)
         {
-            if (await StartsByAsync(at, TrackKind.Video, target, keyframes, ct).ConfigureAwait(false))
+            if (await StartsByAsync(at, TrackKind.Video, target, tried, keyframes, ct).ConfigureAwait(false))
             {
                 found = true;
                 break;
             }
 
+            // Resynchronisation after damage can run far past where a step should stop; once is enough.
+            if (_in.Position - ResyncAllowance > tried)
+            {
+                break;
+            }
+
+            tried = _seekPositions[at];
             at = PreviousPoint(at);
         }
 
@@ -1649,13 +1658,16 @@ internal sealed class MatroskaReader
             Array.Clear(keyframes);
         }
 
+        tried = long.MaxValue;
         for (int steps = 0, sound = at; steps <= 2 && sound >= 0; steps++, sound = PreviousPoint(sound))
         {
-            if (await StartsByAsync(sound, TrackKind.Audio, target, keyframes, ct).ConfigureAwait(false))
+            if (await StartsByAsync(sound, TrackKind.Audio, target, tried, keyframes, ct).ConfigureAwait(false))
             {
                 at = sound;
                 break;
             }
+
+            tried = _seekPositions[sound];
         }
 
         for (int i = 0; i < _states.Length; i++)
@@ -1682,8 +1694,9 @@ internal sealed class MatroskaReader
     }
 
     // Whether every enabled track of the kind starts by the target when read from a point: video with a keyframe (whose offset is noted),
-    // sound with any packet. Looks no further than the next point.
-    private async ValueTask<bool> StartsByAsync(int point, TrackKind kind, MediaTime target, long[] keyframes, CancellationToken ct)
+    // sound with any packet. Looks no further than the next point, nor than the point tried before: an index out of order would otherwise
+    // have every step read the same stretch again.
+    private async ValueTask<bool> StartsByAsync(int point, TrackKind kind, MediaTime target, long tried, long[] keyframes, CancellationToken ct)
     {
         long position = _seekPositions[point];
         int next = point + 1;
@@ -1692,7 +1705,7 @@ internal sealed class MatroskaReader
             next++;
         }
 
-        long limit = next < _seekPositions.Length ? _seekPositions[next] : long.MaxValue;
+        long limit = Math.Min(tried, next < _seekPositions.Length ? _seekPositions[next] : long.MaxValue);
         bool[] waiting = new bool[_states.Length];
         int left = 0;
         for (int i = 0; i < _states.Length; i++)
