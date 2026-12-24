@@ -10,7 +10,7 @@ namespace RecursiveAI.OneMedia.Tests;
 
 // One seek reads no more than a few times the file, however the keyframes, the index and the times are laid out, and lands where the
 // keyframes say.
-public class SeekWorkTests(ITestOutputHelper output)
+public class SeekWorkTests
 {
     private sealed class Counting(byte[] data) : IMediaSource
     {
@@ -38,12 +38,11 @@ public class SeekWorkTests(ITestOutputHelper output)
         }
     }
 
-    private MediaTime Measured(IDemuxer demuxer, Counting source, MediaTime target, SeekMode mode = SeekMode.PreviousKeyframe)
+    private static MediaTime Measured(IDemuxer demuxer, Counting source, MediaTime target, SeekMode mode = SeekMode.PreviousKeyframe)
     {
         source.Bytes = 0;
         source.Limit = 8 * source.Length;
         MediaTime landed = demuxer.Seek(target, mode);
-        output.WriteLine($"file {source.Length} bytes, seek read {source.Bytes} bytes");
         source.Limit = long.MaxValue;
         return landed;
     }
