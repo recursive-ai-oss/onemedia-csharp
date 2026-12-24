@@ -12,6 +12,9 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
   together use more than eight times the bytes they cover now end, with the same defect.
 - A crafted MP4 file with small samples scattered through it could make reading ahead fetch a thousand times its size, in 1.3.1
   and earlier. Reading ahead now stops when little of what it fetched is used.
+- A crafted Matroska file could give tens of millions of empty packets, and gigabytes of packet data, from one megabyte, in
+  1.3.1 and earlier. A fixed-size laced block with no frame bytes is now dropped, and header stripping puts back at most 256
+  bytes (it was 4096); a track that states more is reported as unsupported.
 
 ### Changed
 

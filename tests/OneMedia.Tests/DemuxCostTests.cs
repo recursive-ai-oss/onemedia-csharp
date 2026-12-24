@@ -36,6 +36,31 @@ public class DemuxCostTests
     private static byte[] Film(params byte[][] children) => Ebl.Cat(Header(), SegmentElement([InfoElement(), .. children]));
 
     [Fact]
+    public void FixedSizeLacesWithNoFrameBytesGiveNoPackets()
+    {
+        byte[] laced = Simple(1, 0, 0x84, [255]); // 256 frames of no bytes
+        byte[] file = Film(TracksElement(Track(1, 2, "A_AAC")), ClusterElement(0, [.. Enumerable.Repeat(laced, 1000), Simple(1, 1, 0x80, [1, 2])]));
+        using MatroskaDemuxer demuxer = MatroskaDemuxer.Open(new MemoryMediaSource(file));
+        Assert.True(demuxer.TryReadPacket(out PacketView p));
+        Assert.Equal(2, p.Data.Length);
+        Assert.False(demuxer.TryReadPacket(out _));
+        Assert.NotEmpty(demuxer.Defects);
+    }
+
+    // Real header stripping removes a few bytes; the bytes are copied in front of every frame.
+    [Theory]
+    [InlineData(256, 258)]
+    [InlineData(257, 2)]
+    public void AStrippedHeaderIsPutBackOnlyUpToALimit(int stripped, int expected)
+    {
+        byte[] encodings = El(0x6D80, El(0x6240, El(0x5034, U(0x4254, 3), El(0x4255, new byte[stripped]))));
+        byte[] file = Film(TracksElement(Track(1, 2, "A_AAC", encodings)), ClusterElement(0, Simple(1, 0, 0x80, [1, 2])));
+        using MatroskaDemuxer demuxer = MatroskaDemuxer.Open(new MemoryMediaSource(file));
+        Assert.True(demuxer.TryReadPacket(out PacketView p));
+        Assert.Equal(expected, p.Data.Length);
+    }
+
+    [Fact]
     public void TracksThatAllUseTheSameBytesEndTogether()
     {
         const int Tracks = 32, Samples = 400, Size = 1000;

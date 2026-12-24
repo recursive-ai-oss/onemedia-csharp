@@ -117,7 +117,7 @@ internal ref struct EbmlChildren
 /// <summary>Parsers for the Matroska elements the reader needs in memory. They are tolerant: damage becomes a defect, not an exception.</summary>
 internal static class MatroskaParser
 {
-    private const int MaxStrippedHeader = 4096;
+    private const int MaxStrippedHeader = 256;
 
     public static readonly Encoding Utf8 = new UTF8Encoding(false, false);
 

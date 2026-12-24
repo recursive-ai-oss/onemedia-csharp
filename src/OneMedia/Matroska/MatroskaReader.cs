@@ -1269,6 +1269,13 @@ internal sealed class MatroskaReader
             throw new MediaLimitExceededException(nameof(MediaLimits.MaxLacedFrames), _limits.MaxLacedFrames, count, blockOffset);
         }
 
+        // Lace headers alone, with no byte of any frame behind them, would turn a few bytes into 256 packets: nothing to present.
+        if (lacing == 2 && dataLength == pos)
+        {
+            _defects.Add(DefectKind.Inconsistent, DefectSeverity.Warning, blockOffset, "A fixed-size laced block holds no frame bytes and is dropped.");
+            return false;
+        }
+
         EnsureSlots(count);
         long consumed = 0;
         if (lacing == 2)
