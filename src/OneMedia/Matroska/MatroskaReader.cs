@@ -828,6 +828,11 @@ internal sealed class MatroskaReader
     {
         while (true)
         {
+            if (_in.Position >= _readLimit)
+            {
+                return false;
+            }
+
             if (!await _in.EnsureAsync(MaxHeaderBytes, ct).ConfigureAwait(false) && _in.Buffered.Length < 4)
             {
                 return false;
@@ -856,6 +861,12 @@ internal sealed class MatroskaReader
         {
             if (!await ScanForAsync(Level1Patterns, ct).ConfigureAwait(false))
             {
+                if (_in.Position >= _readLimit)
+                {
+                    _inCluster = false; // a seek looks no further than this
+                    return false;
+                }
+
                 _defects.Add(DefectKind.UnaccountedBytes, DefectSeverity.Error, start, "No further Segment-level element was found after damaged data; the rest of the file is ignored.");
                 _in.Advance(_in.Buffered.Length);
                 _inCluster = false;
@@ -1019,6 +1030,11 @@ internal sealed class MatroskaReader
         {
             _defects.Add(DefectKind.Truncated, DefectSeverity.Error, h.Offset, "The data ends inside a block; the partial block is dropped.");
             return true;
+        }
+
+        if (h.PayloadOffset + size > _readLimit)
+        {
+            _readPastLimit += size;
         }
 
         _blkFileOffset = h.PayloadOffset;
@@ -1622,7 +1638,15 @@ internal sealed class MatroskaReader
     // How far back a seek looks for a keyframe: enough for a long group of pictures, and a bound on what a file that marks none can cost.
     private const int MaxKeyframeSteps = 128;
     private const long MaxKeyframeSpan = 32L << 20;
-    private const long ResyncAllowance = 64 << 10;
+
+    // While a seek reads from one point: where it stops, and the bytes of the blocks read that run past it.
+    private long _readLimit = long.MaxValue;
+    private long _readPastLimit;
+
+    // Over the steps of one seek: how far they have read, how much of that a step may still read again, and what either may add up to.
+    private long _readTo;
+    private long _readAgain;
+    private long _mostAgain;
 
     // A Cue or a Cluster start need not begin with a keyframe: a file without Cues lists every Cluster, and an index can be off. Read from the
     // point chosen and go back while a video track being read has no keyframe there at or before the target; then, at most two points more,
@@ -1632,6 +1656,9 @@ internal sealed class MatroskaReader
         long[] keyframes = new long[_states.Length];
         int at = index;
         bool found = false;
+        // Blocks that do not overlap add up to no more than the file, however many of them a point falls inside.
+        _mostAgain = _in.Length >= 0 ? 2 * _in.Length : MaxKeyframeSpan;
+        _readPastLimit = _readTo = _readAgain = 0;
         long tried = long.MaxValue; // where the step before began: what lies from there on has been read
         for (int steps = 0; steps < MaxKeyframeSteps && at >= 0 && _seekPositions[index] - _seekPositions[at] <= MaxKeyframeSpan; steps++)
         {
@@ -1641,8 +1668,7 @@ internal sealed class MatroskaReader
                 break;
             }
 
-            // Resynchronisation after damage can run far past where a step should stop; once is enough.
-            if (_in.Position - ResyncAllowance > tried)
+            if (_readPastLimit > _mostAgain)
             {
                 break;
             }
@@ -1658,16 +1684,13 @@ internal sealed class MatroskaReader
             Array.Clear(keyframes);
         }
 
-        tried = long.MaxValue;
         for (int steps = 0, sound = at; steps <= 2 && sound >= 0; steps++, sound = PreviousPoint(sound))
         {
-            if (await StartsByAsync(sound, TrackKind.Audio, target, tried, keyframes, ct).ConfigureAwait(false))
+            if (await StartsByAsync(sound, TrackKind.Audio, target, long.MaxValue, keyframes, ct).ConfigureAwait(false))
             {
                 at = sound;
                 break;
             }
-
-            tried = _seekPositions[sound];
         }
 
         for (int i = 0; i < _states.Length; i++)
@@ -1694,8 +1717,8 @@ internal sealed class MatroskaReader
     }
 
     // Whether every enabled track of the kind starts by the target when read from a point: video with a keyframe (whose offset is noted),
-    // sound with any packet. Looks no further than the next point, nor than the point tried before: an index out of order would otherwise
-    // have every step read the same stretch again.
+    // sound with any packet. Looks no further than the next point. In an index out of order that can lie beyond where the step before began
+    // (`tried`): the step then goes on past there only to reach what no step has read, and while reading it again stays in proportion.
     private async ValueTask<bool> StartsByAsync(int point, TrackKind kind, MediaTime target, long tried, long[] keyframes, CancellationToken ct)
     {
         long position = _seekPositions[point];
@@ -1705,7 +1728,20 @@ internal sealed class MatroskaReader
             next++;
         }
 
-        long limit = Math.Min(tried, next < _seekPositions.Length ? _seekPositions[next] : long.MaxValue);
+        long limit = next < _seekPositions.Length ? _seekPositions[next] : _in.Length >= 0 ? _in.Length : long.MaxValue;
+        if (limit > tried)
+        {
+            if (limit > _readTo && limit - tried <= _mostAgain - _readAgain)
+            {
+                _readAgain += limit - tried;
+            }
+            else
+            {
+                limit = tried;
+            }
+        }
+
+        _readTo = Math.Max(_readTo, limit);
         bool[] waiting = new bool[_states.Length];
         int left = 0;
         for (int i = 0; i < _states.Length; i++)
@@ -1731,6 +1767,7 @@ internal sealed class MatroskaReader
         // every step: read ahead no further than that point.
         int readAhead = _in.ReadAhead;
         _in.ReadAhead = (int)Math.Min(limit - position, EbmlInput.MaxEnsure - MaxHeaderBytes) + MaxHeaderBytes;
+        _readLimit = limit;
         try
         {
             return await ReadToStartAsync(kind, limit, target, waiting, left, keyframes, ct).ConfigureAwait(false);
@@ -1738,6 +1775,7 @@ internal sealed class MatroskaReader
         finally
         {
             _in.ReadAhead = readAhead;
+            _readLimit = long.MaxValue;
         }
     }
 
