@@ -823,7 +823,8 @@ internal sealed class AviReader : IDisposable
         }
 
         long length = _input.Length;
-        const int Block = 64 * 1024;
+        // Read in small steps through the input's own buffer: the next header is usually near, and what lies beyond it stays buffered.
+        const int Block = 4 * 1024;
         byte[] buffer = ArrayPool<byte>.Shared.Rent(Block + 16);
         try
         {

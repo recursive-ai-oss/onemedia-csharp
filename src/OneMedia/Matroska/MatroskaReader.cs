@@ -1706,6 +1706,23 @@ internal sealed class MatroskaReader
         _frameIndex = 0;
         _inCluster = false;
         _in.SeekTo(position);
+
+        // The points are tried from the last one backwards, so bytes read past the next point were read before and would be read again at
+        // every step: read ahead no further than that point.
+        int readAhead = _in.ReadAhead;
+        _in.ReadAhead = (int)Math.Min(limit - position, EbmlInput.MaxEnsure - MaxHeaderBytes) + MaxHeaderBytes;
+        try
+        {
+            return await ReadToStartAsync(kind, limit, target, waiting, left, keyframes, ct).ConfigureAwait(false);
+        }
+        finally
+        {
+            _in.ReadAhead = readAhead;
+        }
+    }
+
+    private async ValueTask<bool> ReadToStartAsync(TrackKind kind, long limit, MediaTime target, bool[] waiting, int left, long[] keyframes, CancellationToken ct)
+    {
         while (true)
         {
             while (_frameIndex < _frameCount)

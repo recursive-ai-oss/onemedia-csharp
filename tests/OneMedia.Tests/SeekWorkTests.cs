@@ -290,4 +290,89 @@ public class SeekWorkTests
         using AviDemuxer demuxer = AviDemuxer.Open(source);
         Assert.Equal(0, Measured(demuxer, source, new MediaTime(chunks, 25)).Ticks);
     }
+
+    private static byte[] Element(uint id, params byte[][] parts)
+    {
+        byte[] body = [.. parts.SelectMany(p => p)];
+        List<byte> element = [.. BitConverter.GetBytes(id).Reverse().SkipWhile(b => b == 0)];
+        element.AddRange([0x10, (byte)(body.Length >> 16), (byte)(body.Length >> 8), (byte)body.Length]);
+        element.AddRange(body);
+        return [.. element];
+    }
+
+    // A WebM file of small Clusters, each holding one video block that is not a keyframe, and then a zero byte where an element should start.
+    private static byte[] DamagedClusters(int clusters)
+    {
+        byte[] video = Element(0xAE, Element(0xD7, [1]), Element(0x83, [1]), Element(0x86, "V_VP8"u8.ToArray()), Element(0xE0, Element(0xB0, [64]), Element(0xBA, [48])));
+        List<byte> file = [.. Element(0x1A45DFA3, Element(0x4282, "webm"u8.ToArray())), 0x18, 0x53, 0x80, 0x67, 0x01, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF];
+        file.AddRange(Element(0x1549A966, Element(0x2AD7B1, [0x0F, 0x42, 0x40])));
+        file.AddRange(Element(0x1654AE6B, video));
+        for (int i = 0; i < clusters; i++)
+        {
+            byte[] time = Element(0xE7, [(byte)(i >> 8), (byte)i]), block = Element(0xA3, [0x81, 0, 0, 0, 1]);
+            file.AddRange(Element(0x1F43B675, time, block, [0]));
+        }
+
+        return [.. file];
+    }
+
+    [Theory]
+    [InlineData(1000)]
+    [InlineData(2000)]
+    public void DamagedMatroskaClustersAreNotReadOverAndOver(int clusters)
+    {
+        Counting source = new(DamagedClusters(clusters));
+        source.Limit = 4 * source.Length;
+        using IDemuxer demuxer = MediaFormats.Create().Open(source);
+        int packets = 0;
+        while (demuxer.TryReadPacket(out _))
+        {
+            packets++;
+        }
+
+        Assert.Equal(clusters, packets);
+        foreach (int wanted in new[] { 0, 500, clusters - 1, 1_000_000 })
+        {
+            source.Bytes = 0;
+            int expected = Math.Min(wanted, clusters - 1);
+            Assert.Equal(new MediaTime(expected, 1000), demuxer.Seek(new MediaTime(wanted, 1000)));
+            Assert.True(demuxer.TryReadPacket(out PacketView p));
+            Assert.Equal(expected, p.Info.Pts.Ticks * 1000 / p.Info.Pts.Timescale);
+        }
+    }
+
+    // Every third chunk header is overwritten, so reading has to look for the next one each time.
+    [Theory]
+    [InlineData(1000)]
+    [InlineData(4000)]
+    public void DamagedAviChunksAreNotReadOverAndOver(int chunks)
+    {
+        AviBuilder b = new() { WriteIdx1 = false };
+        b.Streams.Add(new AviBuilder.StreamSpec("vids", "XVID", 1, 25, 0, AviBuilder.Bitmap(64, 48, "XVID")));
+        for (int i = 0; i < chunks; i++)
+        {
+            b.Chunks.Add(new AviBuilder.ChunkSpec(0, new byte[100], Key: true));
+        }
+
+        byte[] file = b.Build();
+        for (int at = file.AsSpan().IndexOf("00dc"u8), i = 0; i < chunks; at += 108, i++)
+        {
+            if (i % 3 == 1)
+            {
+                file.AsSpan(at, 4).Fill(1);
+            }
+        }
+
+        Counting source = new(file);
+        source.Limit = 4 * source.Length;
+        using AviDemuxer demuxer = AviDemuxer.Open(source);
+        int packets = 0;
+        while (demuxer.TryReadPacket(out _))
+        {
+            packets++;
+        }
+
+        Assert.Equal(chunks - (chunks / 3), packets);
+    }
 }
+

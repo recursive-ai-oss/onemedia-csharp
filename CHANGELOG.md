@@ -12,6 +12,7 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ### Fixed
 
+- Damaged files: seeking in a Matroska/WebM file of many small clusters with no keyframe, and reading an AVI file with many broken chunk headers, no longer read the same bytes many times over.
 - MP4: reading and seeking take time, and give packets, in proportion to the bytes that are there, whatever counts and sizes the file states.
 - Seeking in MP4, ASF/WMV, MPEG-TS, MPEG-PS files with far-apart keyframes no longer reads the file or its tables over and over.
 - AVI: an OpenDML index listed twice is read once.
