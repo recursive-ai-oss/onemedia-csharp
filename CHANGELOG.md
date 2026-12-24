@@ -4,6 +4,13 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ## [Unreleased]
 
+### Changed
+
+- OneMedia.Audio decodes MP3 tracks with OneAudio 1.11.0's MP3 packet decoder, like other codecs: seeking works and is sample-exact, the
+  container's edit list, CodecDelay and DiscardPadding are applied, `MediaTrackPacketSource` serves MP3 tracks, and AVI and ASF chunks
+  that cut frames are put together. A Matroska file that states a CodecDelay now has that delay trimmed.
+- OneMedia.Audio and the `onemedia` tool use OneAudio 1.11.0.
+
 ## [1.3.1] - 2026-12-24
 
 ### Changed

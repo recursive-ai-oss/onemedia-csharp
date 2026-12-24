@@ -31,7 +31,7 @@ The first audio track marked default, else the first audio track OneAudio has a 
 | end of audio | Opus in MP4: the edit list, as an end position on the last packet. AAC/AMR in MP4: the movie timeline, as an end position |
 | `DiscardEndFrames` | Matroska DiscardPadding of the block (RFC 9559 §5.1.3.5.7, nanoseconds of decoded output to drop from its end), on any block of the track: converted at the codec's output rate (Opus 48 kHz, others the track's rate), rounded to the nearest frame with halves away from zero. OneAudio decodes the whole packet and drops that many frames from the end, so codec state and overlap are unaffected. Applies to Opus, Vorbis, AAC, FLAC and AMR |
 | `SeekToFrame` | the demuxer's keyframe seek to the last packet at or before the frame |
-| MP3 | OneAudio reads MP3 from a byte stream only, so the track's packets are concatenated into one stream and handed to its MP3 reader |
+| MP3 | packets of whole frames for OneAudio's MP3 packet decoder; AVI and ASF chunks that cut frames are put together again. Priming and length from the container (edit list, CodecDelay, DiscardPadding), else from the LAME data of an information frame (never decoded as audio), else nothing is trimmed |
 
 ## Limitations (`AudioSeamLimitations`)
 
@@ -39,8 +39,6 @@ Collected while packets are read, so a host can see what OneAudio's packet inter
 
 - `LeadingDiscardPadding`: a block asked to cut audio from its start (negative DiscardPadding); the audio is kept.
 - `MidStreamDiscardPadding` and `EndPaddingNotApplied` are obsolete and never set: positive DiscardPadding is applied wherever it appears.
-  MP3 in Matroska goes through OneAudio's byte-stream MP3 reader, which has no per-packet trims, so DiscardPadding on MP3 blocks is not
-  applied (that reader trims by its own LAME data).
 - `SbrNotApplied`: SBR data first appeared after OneAudio's first 256 access units, so the decoder was opened as plain AAC-LC and skipped it; the PCM from then on lacks the high band. Known only after reading (`AudioDecodeReport.AfterReading`). `PsNotApplied` and `SbrPossiblyNotApplied` are obsolete and never set.
 
 ## Comparison with OneAudio's own paths (`audiodecode`)
@@ -55,20 +53,17 @@ differences (the adapter follows the container, the other side follows what its 
   it is applied.
 - **AAC in Matroska, CodecDelay**: ffmpeg decodes an AAC Matroska file without removing the declared CodecDelay; the adapter removes
   it, so it is shorter by the delay (1024 frames in ffmpeg-written files). DiscardPadding is applied by both and agrees.
-- **MP3 in Matroska**: the adapter decodes every packet. A first packet holding the encoder's `Info` frame is dropped and the
-  LAME delay and padding are trimmed by OneAudio's MP3 reader, as for an `.mp3` file; ffmpeg decodes the same track without
-  that trim (`Info` frame as silence, delay kept) and cuts the final padding by duration. Aligned on that offset, the adapter
-  and ffmpeg agree to float precision (largest difference 3e-6 over 17 M frames). The ffmpeg-written MP3 twin is not a usable
-  reference: the muxer writes its own `Info` header with a skip of several frames, and both OneAudio and ffmpeg honour it.
+- **MP3 in a container**: the samples are OneAudio's own for the same frames. What is trimmed is what the container states, so a
+  container without a length (Matroska without DiscardPadding, MPEG-TS and PS, FLV) keeps the encoder's padding at the end, and one
+  that states no delay keeps the delay at the start.
 - **First frames of a stream cut mid-bitstream** (`test3.mkv`): the first two granules differ between OneAudio's and ffmpeg's
   MP3 decoders, which conceal the missing bit reservoir differently; everything after is equal.
 
 ## Seam gaps for OneAudio
 
 1. A public Vorbis block-size helper (the per-packet trim now covers end padding, but not a container that wants positions).
-2. An MP3 codec over packets (today MP3 needs a byte stream), which would also let DiscardPadding reach MP3.
-3. Decoders and `CodecId`s for AC-3, E-AC-3, PCM variants and ALAC (typed `Unsupported` today).
-4. AAC outside OneAudio's range: dual-mono SBR, SBR output at 64-96 kHz with bs_start_freq other than 9, multichannel AAC, 960-sample frames and ER/scalable object types are refused with a typed unsupported error. See "HE-AAC" below.
+2. Decoders and `CodecId`s for AC-3, E-AC-3, PCM variants and ALAC (typed `Unsupported` today).
+3. AAC outside OneAudio's range: dual-mono SBR, SBR output at 64-96 kHz with bs_start_freq other than 9, multichannel AAC, 960-sample frames and ER/scalable object types are refused with a typed unsupported error. See "HE-AAC" below.
 
 Closed by OneAudio 1.5.0: per-packet trim (`PacketView.DiscardEndFrames`), multi-frame AMR samples, and the AAC frame-length probe
 (`AacFrameProbe`, built from the AudioSpecificConfig in `CodecConfig`; truncated-file reconstruction will call it).

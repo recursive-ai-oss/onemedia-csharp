@@ -3,6 +3,7 @@ using System.Buffers;
 using RecursiveAI.OneMedia.Codecs;
 using RecursiveAI.OneMedia.Codecs.Aac;
 using RecursiveAI.OneMedia.Codecs.Flac;
+using RecursiveAI.OneMedia.Codecs.MpegAudio;
 using RecursiveAI.OneMedia.Codecs.Opus;
 using RecursiveAI.OneMedia.Matroska;
 
@@ -100,6 +101,9 @@ public readonly record struct AudioDecodeReport(AudioSeamLimitations Limitations
 /// length, and seeking by frame. The packets are the container's bytes, unmodified.
 /// </summary>
 /// <remarks>
+/// <para>An MP3 packet holds whole frames: AVI and ASF chunks that cut frames are put together again, and a Xing/Info/VBRI frame among the
+/// packets is left out, its LAME delay and padding used where the container states neither. <see cref="PrimingFrames"/> includes the
+/// decoder's own delay.</para>
 /// <para>Codec setup is delivered the way OneAudio's decoders expect it: AAC and AMR through <c>CodecConfig</c>; Opus, Vorbis and FLAC as
 /// header packets (<c>OpusHead</c> + <c>OpusTags</c>, the three Vorbis headers, the Ogg FLAC identification packet), built from
 /// Matroska CodecPrivate or the ISO <c>dOps</c>/<c>dfLa</c> boxes.</para>
@@ -130,6 +134,7 @@ public sealed class MediaTrackPacketSource : global::OneAudio.IPacketSource
     private PacketInfo _heldInfo;
     private bool _held;
     private bool _disposed;
+    private Mp3Units? _mp3;
 
     private MediaTrackPacketSource(IDemuxer demuxer, MediaTrack track, bool ownsDemuxer, global::OneAudio.CodecId codec, byte[][] headers, ReadOnlyMemory<byte> config, int rate, int channels, int priming, long length)
     {
@@ -145,7 +150,8 @@ public sealed class MediaTrackPacketSource : global::OneAudio.IPacketSource
         Channels = channels;
         _priming = priming;
         _length = length;
-        _timeScale = track.Timescale is > 0 and <= int.MaxValue ? (int)track.Timescale : rate;
+        // MP3 times go over in samples: a frame put together from two chunks starts between two ticks of the container's clock.
+        _timeScale = codec.Name != "mp3" && track.Timescale is > 0 and <= int.MaxValue ? (int)track.Timescale : rate;
         // DiscardPadding is nanoseconds of decoded output. Opus always decodes at 48 kHz (RFC 7845 section 5.1); the others use the container's rate.
         _discardRate = codec.Name == "opus" ? 48000 : rate > 0 ? rate : track.Audio?.SampleRate ?? 0;
         for (int i = 0; i < demuxer.Tracks.Count; i++)
@@ -156,8 +162,8 @@ public sealed class MediaTrackPacketSource : global::OneAudio.IPacketSource
 
     /// <summary>The OneMedia codec ids this adapter can present to OneAudio's packet-based decoders.</summary>
     /// <param name="codec">The track's codec.</param>
-    /// <returns>True for AAC, Opus, Vorbis, FLAC, AMR-NB and AMR-WB.</returns>
-    public static bool IsSupported(CodecId codec) => codec.Name is "aac" or "opus" or "vorbis" or "flac" or "amr-nb" or "amr-wb";
+    /// <returns>True for AAC, MP3, Opus, Vorbis, FLAC, AMR-NB and AMR-WB.</returns>
+    public static bool IsSupported(CodecId codec) => codec.Name is "aac" or "mp3" or "opus" or "vorbis" or "flac" or "amr-nb" or "amr-wb";
 
     /// <summary>Presents one audio track of an open demuxer as a packet source. All other tracks are switched off on the demuxer.</summary>
     /// <param name="demuxer">The demuxer, positioned where reading should start (normally the beginning).</param>
@@ -184,6 +190,11 @@ public sealed class MediaTrackPacketSource : global::OneAudio.IPacketSource
             throw new global::OneAudio.UnsupportedAudioFormatException(track.Codec.IsUnknown
                 ? $"The audio codec '{track.CodecTag}' is not recognised."
                 : $"OneAudio has no decoder for '{track.Codec}' (track {track.Index}).");
+        }
+
+        if (track.Codec == CodecId.Mp3)
+        {
+            return CreateMp3(demuxer, track, ownsDemuxer);
         }
 
         bool iso = demuxer.Format == MediaFormatId.IsoBmff;
@@ -296,6 +307,79 @@ public sealed class MediaTrackPacketSource : global::OneAudio.IPacketSource
         }
 
         return new MediaTrackPacketSource(demuxer, track, ownsDemuxer, AudioCodecMap.ToOneAudio(track.Codec), headers, config, rate, channels, priming, length) { _opusEnd = opusEnd, _signalledRate = signalledRate, _signalledChannels = signalledChannels, SbrSignalling = signalling, Limitations = limitations };
+    }
+
+    // MP3 is configured by its own frame headers, so the first packet is read here (and given out again by TryReadPacket): it says the rate and
+    // channels, and may be an information frame whose LAME delay and padding are the only record of what to trim.
+    private static MediaTrackPacketSource CreateMp3(IDemuxer demuxer, MediaTrack track, bool ownsDemuxer)
+    {
+        bool reframe = demuxer.Format == MediaFormatId.Avi || demuxer.Format == MediaFormatId.Asf;
+        Mp3Units units = new(reframe);
+        for (int i = 0; i < demuxer.Tracks.Count; i++)
+        {
+            demuxer.SetTrackEnabled(i, i == track.Index);
+        }
+
+        // The demuxer of .mp3 files keeps the information frame out of the packets and hands it over as the configuration.
+        MpegAudioVbrHeader? stored = track.Configuration.Format == "mpeg-audio-info-frame" && MpegAudioVbrHeader.TryParse(track.Configuration.Data.Span, out MpegAudioVbrHeader v) ? v : null;
+        MediaTrackPacketSource probe = new(demuxer, track, false, global::OneAudio.CodecId.Mp3, [], default, 0, 0, 0, -1) { _mp3 = units };
+        bool any = probe.Hold();
+        if (units.First is not { } header)
+        {
+            throw new global::OneAudio.AudioFormatException("The MP3 track does not start with an MPEG audio frame.");
+        }
+
+        (int priming, long length) = Mp3TrimOf(demuxer, track, header, units.Info, stored);
+        MediaTrackPacketSource source = new(demuxer, track, ownsDemuxer, global::OneAudio.CodecId.Mp3, [], default, header.SampleRate, header.Channels, priming, length) { _mp3 = units };
+        if (any)
+        {
+            (source._held, source._heldData, source._heldLength, source._heldInfo) = (true, probe._heldData, probe._heldLength, probe._heldInfo);
+        }
+
+        return source;
+    }
+
+    // What to drop at the start, the decoder's own delay included, and how many frames remain after that (-1 when nothing states it).
+    private static (int Priming, long Length) Mp3TrimOf(IDemuxer demuxer, MediaTrack track, MpegAudioFrameHeader header, MpegAudioVbrHeader? inPackets, MpegAudioVbrHeader? stored)
+    {
+        const int DecoderDelay = 529; // 528 + 1: the synthesis filterbank's own latency (LAME documentation)
+        int rate = header.SampleRate;
+        TrackEditInfo edit = track.Edit;
+        long raw = track.MediaDuration.IsKnown && !track.DurationIsPartial ? track.MediaDuration.Rescale(rate, MediaRounding.Floor).Ticks : -1;
+        bool stated = edit.Priming is { IsKnown: true, IsZero: false } || edit.EndPadding is { IsKnown: true, IsZero: false } || edit.Edits is { Count: > 0 };
+        if (demuxer.Format == MediaFormatId.IsoBmff || demuxer.Format == MediaFormatId.Caf)
+        {
+            if (stated || inPackets is null)
+            {
+                (int priming, long length) = TrimOf(track, rate, raw);
+                // An information frame stored as a sample is counted by the container's times but is not decoded.
+                int skipped = inPackets is null ? 0 : header.SamplesPerFrame;
+                return (Math.Max(0, priming - skipped), length);
+            }
+        }
+        else if (stored is { } own)
+        {
+            // The demuxer of .mp3 files has already counted the delay in and taken both ends off the duration; without the stream's own frame
+            // count that duration is an estimate, which must not cut the audio.
+            int priming = edit.Priming.IsKnown ? (int)edit.Priming.Rescale(rate, MediaRounding.NearestAwayFromZero).Ticks : 0;
+            bool trimmed = stated && own.FrameCount >= 0 && track.Duration.IsKnown;
+            return (priming, trimmed ? track.Duration.Rescale(rate, MediaRounding.NearestAwayFromZero).Ticks : -1);
+        }
+        else if (edit.Priming is { IsKnown: true, IsZero: false })
+        {
+            // Matroska's CodecDelay.
+            return ((int)Math.Min(edit.Priming.Rescale(rate, MediaRounding.NearestAwayFromZero).Ticks, int.MaxValue), -1);
+        }
+
+        if (inPackets is not { EncoderDelay: >= 0 } lame)
+        {
+            return (0, -1);
+        }
+
+        int start = lame.EncoderDelay + DecoderDelay;
+        long total = lame.FrameCount * header.SamplesPerFrame;
+        bool counted = lame.FrameCount >= 0 && (long)lame.EncoderDelay + lame.EncoderPadding <= total;
+        return (start, counted ? Math.Max(0, Math.Min(total - lame.EncoderDelay - lame.EncoderPadding, total - start)) : -1);
     }
 
     // Priming and length in frames at the track's rate, from what the container states. With an edit list the first non-empty edit gives both
@@ -503,7 +587,10 @@ public sealed class MediaTrackPacketSource : global::OneAudio.IPacketSource
             {
                 info = view.Info;
                 data = view.Data;
-                return true;
+                if (_mp3 is null || _mp3.Take(ref info, ref data))
+                {
+                    return true;
+                }
             }
         }
 
@@ -619,6 +706,7 @@ public sealed class MediaTrackPacketSource : global::OneAudio.IPacketSource
         while (true)
         {
             MediaTime landed = _demuxer.Seek(new MediaTime(ask, rate), SeekMode.PreviousKeyframe);
+            _mp3?.Reset();
             MediaTime stamp = Hold() ? StampOf(_heldInfo) : MediaTime.Unknown;
             if (!stamp.IsKnown)
             {
