@@ -1,5 +1,6 @@
 using System.Linq;
 using System.Buffers;
+using RecursiveAI.OneMedia.AudioStreams;
 using RecursiveAI.OneMedia.Codecs;
 using RecursiveAI.OneMedia.Codecs.Aac;
 using RecursiveAI.OneMedia.Codecs.Flac;
@@ -541,7 +542,20 @@ public sealed class MediaTrackPacketSource : global::OneAudio.IPacketSource
     /// </summary>
     public AudioSeamLimitations Limitations { get; private set; }
 
+    /// <summary>Set by a decoder of this library, which reports a change of stream itself once it has given out all the sound before it.</summary>
+    internal bool DefersStreamChange { get; set; }
+
+    internal void ThrowIfStreamChanged()
+    {
+        if (_demuxer is AudioStreamDemuxer { EndedAtStreamChange: true })
+        {
+            throw new global::OneAudio.UnsupportedAudioFormatException(
+                "The stream goes on with audio of another sampling rate, channel layout or MPEG version, which one decoder cannot play.");
+        }
+    }
+
     /// <inheritdoc />
+    /// <exception cref="global::OneAudio.UnsupportedAudioFormatException">The packets of a raw MPEG audio or ADTS file have ended where the stream changes its sampling rate, channel layout or MPEG version.</exception>
     public bool TryReadPacket(out global::OneAudio.PacketView packet)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
@@ -568,6 +582,11 @@ public sealed class MediaTrackPacketSource : global::OneAudio.IPacketSource
 
             packet = new global::OneAudio.PacketView(payload, end, false, ts, dur, DiscardEndFramesOf(info));
             return true;
+        }
+
+        if (!DefersStreamChange)
+        {
+            ThrowIfStreamChanged();
         }
 
         packet = default;

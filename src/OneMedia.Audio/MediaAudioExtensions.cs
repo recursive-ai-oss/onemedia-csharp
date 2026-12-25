@@ -1,4 +1,5 @@
 using OneAudio;
+using RecursiveAI.OneMedia.AudioStreams;
 using RecursiveAI.OneMedia.Codecs;
 
 namespace RecursiveAI.OneMedia.Audio;
@@ -30,17 +31,13 @@ public static class MediaAudioExtensions
     /// <param name="registry">Codecs to use; <see cref="CreateRegistry"/> when null.</param>
     /// <param name="limits">Limits for untrusted input; <see cref="global::OneAudio.AudioLimits.Default"/> when null.</param>
     /// <returns>A OneAudio decoder at frame 0 that yields PCM floats.</returns>
-    /// <exception cref="global::OneAudio.UnsupportedAudioFormatException">There is no audio track, its codec is not registered or cannot be presented, or its AAC configuration is one OneAudio refuses (dual-mono SBR, SBR output at 64-96 kHz with bs_start_freq other than 9, multichannel AAC, 960-sample frames, or ER/scalable object types); its message says why. Unrestricted HE-AAC v2 parametric stereo is decoded in the baseline profile.</exception>
+    /// <exception cref="global::OneAudio.UnsupportedAudioFormatException">There is no audio track, its codec is not registered or cannot be presented, or its AAC configuration is one OneAudio refuses (dual-mono SBR, SBR output at 64-96 kHz with bs_start_freq other than 9, multichannel AAC, 960-sample frames, or ER/scalable object types); its message says why. Unrestricted HE-AAC v2 parametric stereo is decoded in the baseline profile. From a raw MPEG audio or ADTS file that goes on at another sampling rate, channel layout or MPEG version, the decoder throws this once it has given out all the sound before the change.</exception>
     /// <exception cref="MediaReadStateException">The file was read before and its source cannot seek, so the decode cannot start from the beginning (<see cref="MediaReadStateReason.CannotRewind"/>). Once the decoder exists, reading it after a later read of the file fails with <see cref="MediaReadStateReason.Superseded"/>.</exception>
     /// <exception cref="MediaReadStateException">The file was opened from an asynchronous source (<see cref="MediaReadStateReason.AsynchronousSource"/>).</exception>
     public static global::OneAudio.IAudioDecoder Decode(this MediaFile media, MediaTrack? track = null, global::OneAudio.AudioCodecRegistry? registry = null, global::OneAudio.AudioLimits? limits = null)
     {
-        ArgumentNullException.ThrowIfNull(media);
-        IDemuxer demuxer = media.Demuxer ?? throw new MediaReadStateException(MediaReadStateReason.AsynchronousSource, "Decoding needs a file opened from a seekable source.");
-        track ??= media.Audio ?? throw new global::OneAudio.UnsupportedAudioFormatException("The file has no audio track.");
-        registry ??= CreateRegistry();
-        MediaTrackPacketSource source = BeginSource(media, demuxer, track);
-        return CreateDecoder(source, registry, limits);
+        (global::OneAudio.IAudioDecoder decoder, MediaTrackPacketSource source) = Open(media, track, registry, limits);
+        return FailingAtStreamChange(media, source, decoder);
     }
 
     /// <summary>Decodes this audio track; the same as <see cref="Decode(MediaFile, MediaTrack?, global::OneAudio.AudioCodecRegistry?, global::OneAudio.AudioLimits?)"/> on the file that handed the track out, with the default registry and limits.</summary>
@@ -80,7 +77,7 @@ public static class MediaAudioExtensions
     public static bool SbrDataIgnored(this global::OneAudio.IAudioDecoder decoder)
     {
         ArgumentNullException.ThrowIfNull(decoder);
-        return decoder is global::OneAudio.Aac.AacDecoder aac && aac.SbrDataIgnored;
+        return (decoder is StreamChangeDecoder wrapper ? wrapper.Inner : decoder) is global::OneAudio.Aac.AacDecoder aac && aac.SbrDataIgnored;
     }
 
     /// <summary>
@@ -104,8 +101,9 @@ public static class MediaAudioExtensions
         track ??= media.Audio ?? throw new global::OneAudio.UnsupportedAudioFormatException("The file has no audio track.");
         try
         {
-            using global::OneAudio.IAudioDecoder decoder = Decode(media, out AudioDecodeReport report, track);
-            return report;
+            (global::OneAudio.IAudioDecoder opened, MediaTrackPacketSource source) = Open(media, track, null, null);
+            using global::OneAudio.IAudioDecoder decoder = opened;
+            return ReportOf(source).AfterReading(decoder);
         }
         catch (global::OneAudio.UnsupportedAudioFormatException) when (track.Codec.Name == "aac")
         {
@@ -129,20 +127,42 @@ public static class MediaAudioExtensions
     /// <param name="registry">Codecs to use; <see cref="CreateRegistry"/> when null.</param>
     /// <param name="limits">Limits for untrusted input; <see cref="global::OneAudio.AudioLimits.Default"/> when null.</param>
     /// <returns>A OneAudio decoder at frame 0 that yields PCM floats.</returns>
-    /// <exception cref="global::OneAudio.UnsupportedAudioFormatException">There is no audio track, its codec is not registered or cannot be presented, or its AAC configuration is one OneAudio refuses (dual-mono SBR, SBR output at 64-96 kHz with bs_start_freq other than 9, multichannel AAC, 960-sample frames, or ER/scalable object types); its message says why. Unrestricted HE-AAC v2 parametric stereo is decoded in the baseline profile.</exception>
+    /// <exception cref="global::OneAudio.UnsupportedAudioFormatException">There is no audio track, its codec is not registered or cannot be presented, or its AAC configuration is one OneAudio refuses (dual-mono SBR, SBR output at 64-96 kHz with bs_start_freq other than 9, multichannel AAC, 960-sample frames, or ER/scalable object types); its message says why. Unrestricted HE-AAC v2 parametric stereo is decoded in the baseline profile. From a raw MPEG audio or ADTS file that goes on at another sampling rate, channel layout or MPEG version, the decoder throws this once it has given out all the sound before the change.</exception>
     /// <exception cref="MediaReadStateException">The file was read before and its source cannot seek, so the decode cannot start from the beginning (<see cref="MediaReadStateReason.CannotRewind"/>). Once the decoder exists, reading it after a later read of the file fails with <see cref="MediaReadStateReason.Superseded"/>.</exception>
     /// <exception cref="MediaReadStateException">The file was opened from an asynchronous source (<see cref="MediaReadStateReason.AsynchronousSource"/>).</exception>
     public static global::OneAudio.IAudioDecoder Decode(this MediaFile media, out AudioDecodeReport report, MediaTrack? track = null, global::OneAudio.AudioCodecRegistry? registry = null, global::OneAudio.AudioLimits? limits = null)
+    {
+        (global::OneAudio.IAudioDecoder decoder, MediaTrackPacketSource source) = Open(media, track, registry, limits);
+        // OneAudio has looked at the stream by now, so rate and channels are the decoder's own, not the file's declaration.
+        report = ReportOf(source).AfterReading(decoder);
+
+        return FailingAtStreamChange(media, source, decoder);
+    }
+
+    // A raw stream may go on in another format. The decoder then has to give out all the sound before that and only afterwards fail, which
+    // takes a decoder around OneAudio's. OneAudio's MP3 decoder has no members of its own to hide; its AAC decoder has, so it is wrapped only
+    // where a walk over the ADTS headers finds such a change (or the source cannot seek back after one).
+    private static global::OneAudio.IAudioDecoder FailingAtStreamChange(MediaFile media, MediaTrackPacketSource source, global::OneAudio.IAudioDecoder decoder)
+    {
+        if (media.Demuxer is MpegAudioDemuxer || (media.Demuxer is AdtsDemuxer adts && (!adts.CanSeek || adts.FindStreamChange())))
+        {
+            return new StreamChangeDecoder(decoder, source);
+        }
+
+        return decoder;
+    }
+
+    private static (global::OneAudio.IAudioDecoder, MediaTrackPacketSource) Open(MediaFile media, MediaTrack? track, global::OneAudio.AudioCodecRegistry? registry, global::OneAudio.AudioLimits? limits)
     {
         ArgumentNullException.ThrowIfNull(media);
         IDemuxer demuxer = media.Demuxer ?? throw new MediaReadStateException(MediaReadStateReason.AsynchronousSource, "Decoding needs a file opened from a seekable source.");
         track ??= media.Audio ?? throw new global::OneAudio.UnsupportedAudioFormatException("The file has no audio track.");
         registry ??= CreateRegistry();
         MediaTrackPacketSource source = BeginSource(media, demuxer, track);
+        // Before the decoder exists: it may read to the end of a short stream while it is being made.
+        source.DefersStreamChange = demuxer is MpegAudioDemuxer or AdtsDemuxer;
         global::OneAudio.IAudioDecoder decoder = CreateDecoder(source, registry, limits);
-        // OneAudio has looked at the stream by now, so rate and channels are the decoder's own, not the file's declaration.
-        report = ReportOf(source).AfterReading(decoder);
-        return decoder;
+        return (decoder, source);
     }
 
     private static AudioDecodeReport ReportOf(MediaTrackPacketSource source) =>
