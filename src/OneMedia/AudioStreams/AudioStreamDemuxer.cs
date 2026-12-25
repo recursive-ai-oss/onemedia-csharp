@@ -76,12 +76,21 @@ internal readonly record struct UnitStatistics(long Units, long Bytes, long Samp
 /// trailing ID3v1, APE and Lyrics3 tags are located and kept out of the audio. Bytes that are not a frame are skipped and reported as a defect,
 /// and reading resumes at the next frame that is followed by another one. Each packet is one frame (an E-AC-3 access unit is its independent
 /// frame with the dependent frames that follow it). Works over seekable and forward-only sources.
+/// <para>
+/// The stream is one track of one format. Where three frames in a row (or two that end the data) have another sampling rate, MPEG version or
+/// layer, or, for ADTS, channel configuration, the packets end there and the <c>audio.stream-change</c> defect is added.
+/// </para>
 /// </summary>
 public abstract class AudioStreamDemuxer : IDemuxer, IMetadataProvider
 {
     private const int MaxPeek = 12 * 1024;
     private const int CheckpointEvery = 256;
     private const int MaxStatisticsUnits = 128;
+
+    // As many frames of another format make a change of stream as OneAudio's MP3 reader asks for; fewer are damage. The window holds that many
+    // of the longest frames.
+    private const int ChangeFrames = 3;
+    private const int ChangePeek = ChangeFrames * MaxPeek;
 
     private readonly StreamBuffer _input;
     private readonly MediaLimits _limits;
@@ -102,6 +111,8 @@ public abstract class AudioStreamDemuxer : IDemuxer, IMetadataProvider
     private long _audioStart;
     private bool _enabled = true;
     private bool _truncatedReported;
+    private bool _changeReported;
+    private bool _scanning;
 
     internal AudioStreamDemuxer(StreamBuffer input, IMediaSource? media, MediaOpenOptions options, DefectLog defects)
     {
@@ -144,6 +155,9 @@ public abstract class AudioStreamDemuxer : IDemuxer, IMetadataProvider
 
     /// <summary>The offset where the audio ends (the start of trailing tags or the end of the data); -1 for a forward-only source.</summary>
     public long AudioEnd => _input.Limit == long.MaxValue ? -1 : _input.Limit;
+
+    /// <summary>True when the packets have ended because the stream goes on in another format.</summary>
+    internal bool EndedAtStreamChange { get; private set; }
 
     /// <summary>The encoder named by the stream (the LAME version string of an MP3, for instance), or null.</summary>
     public string? Encoder => _setup?.Encoder;
@@ -412,7 +426,7 @@ public abstract class AudioStreamDemuxer : IDemuxer, IMetadataProvider
                 if (truncated)
                 {
                     flags |= PacketAttributes.Corrupt;
-                    if (!_truncatedReported)
+                    if (!_truncatedReported && !_scanning)
                     {
                         _truncatedReported = true;
                         Defects.Add(DefectKind.Truncated, DefectSeverity.Error, offset, $"The data ends {u.Length - size} bytes before the end of the last frame; the part that exists is delivered and marked corrupt.", "audio.truncated-frame");
@@ -431,6 +445,32 @@ public abstract class AudioStreamDemuxer : IDemuxer, IMetadataProvider
             {
                 return false;
             }
+        }
+    }
+
+    /// <summary>
+    /// Walks the frames from the first one to where the packets end and says whether that is a change of stream. The read position is left as it
+    /// was and no defect is added. Needs a seekable source.
+    /// </summary>
+    internal bool FindStreamChange()
+    {
+        long position = _input.Position, samples = _samples, unit = _unit;
+        bool enabled = _enabled, ended = EndedAtStreamChange;
+        _input.Seek(_firstUnitOffset);
+        (_samples, _unit, _enabled, EndedAtStreamChange, _scanning) = (0, 0, true, false, true);
+        try
+        {
+            while (TryReadPacket(out _))
+            {
+                Cancellation.ThrowIfCancellationRequested();
+            }
+
+            return EndedAtStreamChange;
+        }
+        finally
+        {
+            _input.Seek(position);
+            (_samples, _unit, _enabled, EndedAtStreamChange, _scanning) = (samples, unit, enabled, ended, false);
         }
     }
 
@@ -464,6 +504,7 @@ public abstract class AudioStreamDemuxer : IDemuxer, IMetadataProvider
             }
 
             bool atEnd = head.Length < MaxPeek;
+            bool lookAgain = false;
             int i = 0;
             while (true)
             {
@@ -474,17 +515,44 @@ public abstract class AudioStreamDemuxer : IDemuxer, IMetadataProvider
                 }
 
                 ReadOnlySpan<byte> at = head[i..];
-                if (Parse(at, atEnd, out AudioUnit u) == ParseStatus.Ok && (firstFrame || u.Signature == _signature) && Confirmed(head, i, u, atEnd))
+                if (Parse(at, atEnd, out AudioUnit u) == ParseStatus.Ok)
                 {
-                    skipped += i;
+                    if (firstFrame || u.Signature == _signature)
+                    {
+                        if (Confirmed(head, i, u, atEnd))
+                        {
+                            skipped += i;
+                            _input.Consume(i);
+                            Report(runStart, skipped);
+                            unit = u;
+                            return true;
+                        }
+                    }
+                    else if (MayStartStream(head, i, u, atEnd))
+                    {
+                        // Looked at from its own start, with room for the frames that have to follow; `head` is stale after this.
+                        skipped += i;
+                        _input.Consume(i);
+                        if (StartsStream())
+                        {
+                            Report(runStart, skipped);
+                            ReportStreamChange();
+                            return false;
+                        }
 
-                    _input.Consume(i);
-                    Report(runStart, skipped);
-                    unit = u;
-                    return true;
+                        skipped++;
+                        _input.Consume(1);
+                        lookAgain = true;
+                        break;
+                    }
                 }
 
                 i++;
+            }
+
+            if (lookAgain)
+            {
+                continue;
             }
 
             // No unit starts in this window. Keep the last few bytes: a header may straddle the window's end.
@@ -522,9 +590,58 @@ public abstract class AudioStreamDemuxer : IDemuxer, IMetadataProvider
         return s == ParseStatus.Ok ? n.Signature == u.Signature : (atEnd && s == ParseStatus.NeedMore) || (next >= head.Length && atEnd);
     }
 
+    // A cheap look at the frame after a candidate of another format, so that most false headers cost nothing further.
+    private bool MayStartStream(ReadOnlySpan<byte> head, int at, in AudioUnit u, bool atEnd)
+    {
+        int next = at + u.Length;
+        if (next + MinHeaderBytes > head.Length)
+        {
+            return true;
+        }
+
+        ParseStatus s = Parse(head[next..], atEnd, out AudioUnit n);
+        return s == ParseStatus.NeedMore || (s == ParseStatus.Ok && n.Signature == u.Signature);
+    }
+
+    // Whether the frames from the read position on are a stream of their own: enough in a row that agree, or two that end the data.
+    private bool StartsStream()
+    {
+        ReadOnlySpan<byte> head = _input.Peek(ChangePeek);
+        bool atEnd = head.Length < ChangePeek;
+        int at = 0, signature = 0;
+        for (int n = 0; n < ChangeFrames; n++)
+        {
+            if (at >= head.Length)
+            {
+                return n >= 2 && atEnd && at == head.Length;
+            }
+
+            if (Parse(head[at..], atEnd, out AudioUnit u) != ParseStatus.Ok || (n > 0 && u.Signature != signature))
+            {
+                return false;
+            }
+
+            signature = u.Signature;
+            at += u.Length;
+        }
+
+        return true;
+    }
+
+    // The packets end here. The position stays at the first frame of the new stream, so that reading again ends here again.
+    private void ReportStreamChange()
+    {
+        EndedAtStreamChange = true;
+        if (!_changeReported && !_scanning)
+        {
+            _changeReported = true;
+            Defects.Add(DefectKind.Unsupported, DefectSeverity.Error, _input.Position, "The stream goes on in another format (sampling rate, channels, MPEG version or layer); the packets end here.", "audio.stream-change");
+        }
+    }
+
     private void Report(long start, long skipped)
     {
-        if (skipped > 0)
+        if (skipped > 0 && !_scanning)
         {
             Defects.Add(DefectKind.UnaccountedBytes, DefectSeverity.Warning, start, $"{skipped} bytes that do not form a frame were skipped.", "audio.junk");
         }
@@ -536,9 +653,13 @@ public abstract class AudioStreamDemuxer : IDemuxer, IMetadataProvider
         switch (head[0])
         {
             case (byte)'I' when Id3Header.TryParse(head, out Id3Header h):
-                _headTags.Add(new ByteRange(_input.Position, h.TotalLength));
-                _headTagData.Add([]);
-                Defects.Add(DefectKind.UnaccountedBytes, DefectSeverity.Info, _input.Position, "An ID3v2 tag sits between frames and is skipped.", "audio.inner-id3");
+                if (!_scanning)
+                {
+                    _headTags.Add(new ByteRange(_input.Position, h.TotalLength));
+                    _headTagData.Add([]);
+                    Defects.Add(DefectKind.UnaccountedBytes, DefectSeverity.Info, _input.Position, "An ID3v2 tag sits between frames and is skipped.", "audio.inner-id3");
+                }
+
                 _input.Skip(h.TotalLength);
                 return true;
             case (byte)'T' when !_input.CanSeek && atEnd && head.Length == Id3v1Tag.Length && head.StartsWith("TAG"u8):
@@ -588,6 +709,7 @@ public abstract class AudioStreamDemuxer : IDemuxer, IMetadataProvider
         _input.Seek(offset);
         _samples = samples;
         _unit = unit;
+        EndedAtStreamChange = false;
         long lastOffset = -1, lastSamples = 0;
         while (true)
         {
@@ -630,6 +752,7 @@ public abstract class AudioStreamDemuxer : IDemuxer, IMetadataProvider
         {
             _input.Seek(lastOffset);
             _samples = lastSamples;
+            EndedAtStreamChange = false;
             return new MediaTime(lastSamples, rate);
         }
 

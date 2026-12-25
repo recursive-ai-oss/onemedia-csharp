@@ -37,8 +37,18 @@ every one of them. A forward-only source cannot look behind a tag of more than a
 
 A frame is accepted when its header is valid and either another frame of the same stream (the same stream signature: version, layer and rate for MPEG audio;
 the fixed header fields for ADTS; sample rate and bitstream class for AC-3/E-AC-3) starts right after it, or the data ends there. Bytes between accepted frames are **skipped and reported** (`audio.junk`, a warning at the offset of the first skipped byte,
-one per run of junk). A change of stream parameters in the middle is treated as junk, not as a new stream. A last frame that is cut off is delivered
+one per run of junk). Fewer than three
+frames in a row of another signature (two, where they end the data) are junk too. A last frame that is cut off is delivered
 with `PacketAttributes.Corrupt` and reported once (`audio.truncated-frame`).
+
+**Change of stream.** One track has one format. Three frames in a row with another signature (or two that end the data), as OneAudio's MP3 reader
+counts them, are a change of stream: the packets end there and `audio.stream-change` is added. Nothing after it is read, also where the first format
+resumes. A decoder from `OneMedia.Audio` then throws `UnsupportedAudioFormatException` after the last sound before the change. `Duration` of a stream
+that states no frame count is estimated from the size of the file, so it includes what follows the change.
+
+A Xing, Info or VBRI frame count does not end the packets: joined files of one format are read through, while `Duration` stays the first header's
+count. A decoder trims to that count where the header also states encoder delay and padding (LAME), so there the sound ends at the count. At that
+end it passes over the remaining packets and still throws where the format changes.
 
 **Deviation from ffprobe (junk).** ffprobe folds the skipped bytes into the next packet, so its packet is longer than the frame and starts
 earlier; ours is the frame and the junk is reported. Packet counts agree; sizes and positions differ for the packets after junk. Damaged files
@@ -116,6 +126,7 @@ a place already read, or the whole distance the first time a position beyond wha
 |---|---|---|
 | `audio.junk` | warning | bytes between frames, before the first frame or at the end that are not a frame were skipped |
 | `audio.truncated-frame` | error | the data ends inside the last frame; the part present is delivered, marked corrupt |
+| `audio.stream-change` | error | the stream goes on in another format; the packets end there (see below) |
 | `audio.inner-id3` | info | an ID3v2 tag sits between frames and was skipped |
 | `id3.header`, `id3.header-flags` | warning | unusable or reserved bits in the tag header |
 | `id3.size-exceeds-file` | error | the declared tag size runs past the end of the data |

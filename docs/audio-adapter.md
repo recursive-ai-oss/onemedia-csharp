@@ -8,6 +8,9 @@ It depends on core and OneAudio only. It decodes nothing itself and has no secon
 
 - `MediaFile.Decode(...)` (extension): the file's default audio track as OneAudio's `IAudioDecoder`. The decoder uses the
   file's own demuxer and does not close it.
+- A raw MP3 or ADTS file that changes format partway (`audio.stream-change`, `docs/audio-es.md`): the decoder gives all sound before the change, then
+  throws `UnsupportedAudioFormatException`. A player that makes its own decoder over `MediaTrackPacketSource` gets it from `TryReadPacket`, so it may
+  lose the part of its last `Read` that came before.
 - `MediaAudioExtensions.CreateRegistry()`: a OneAudio registry with the OneMedia containers first, then AAC, Opus, Vorbis, FLAC,
   AMR and MP3 codecs. `AddOneMedia()` adds just the containers; a registry opens the first container that matches, so adding
   them before `AddMp4()` makes OneMedia the MP4 reader.

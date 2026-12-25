@@ -4,6 +4,14 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ## [Unreleased]
 
+### Changed
+
+- A raw MP3 or ADTS file that goes on at another sampling rate, MPEG version or layer (ADTS: channel configuration) no longer ends there
+  quietly. Its packets end at the change with the `audio.stream-change` defect (three frames of the new format in a row, or two that
+  end the file; fewer are junk as before), and the decoder throws `UnsupportedAudioFormatException` after all the sound before it.
+  This holds also where a LAME header ends the sound before the change. AC-3 and E-AC-3 streams end with the defect too. No packets
+  follow a change, also where the first format resumes.
+
 ## [1.4.0] - 2026-12-25
 
 ### Security
